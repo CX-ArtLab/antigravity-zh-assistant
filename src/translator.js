@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.6.42";
+  const VERSION = "0.6.43";
   const DISABLED_KEY = "__antigravityZhAssistantDisabled";
   const AUTO_ADAPT = __AUTO_ADAPT__;
   const extraDictionary = Object.freeze(__EXTRA_TRANSLATIONS__);
@@ -1134,6 +1134,14 @@
     if (respFromMatch) return value.replace(trimmed, `来自 ${respFromMatch[1]} 的回复`);
     let resFromMatch = trimmed.match(/^Result from (.+)$/);
     if (resFromMatch) return value.replace(trimmed, `来自 ${resFromMatch[1]} 的结果`);
+    let startedNamedMatch = trimmed.match(/^Started\s+(?!from\b|during\b)(.+)$/);
+    if (startedNamedMatch) return value.replace(trimmed, () => `已启动 ${startedNamedMatch[1]}`);
+    let usingBrowserMatch = trimmed.match(/^Using browser\s*·\s*(.+)$/i);
+    if (usingBrowserMatch) {
+      const sub = usingBrowserMatch[1].trim();
+      const subZh = lookupDict(sub) || translateExact(sub, contextEl) || sub;
+      return value.replace(trimmed, () => `正在使用浏览器 · ${subZh}`);
+    }
     let quotaErrMatch = trimmed.match(/^Individual quota reached\.\s*Please upgrade your subscription to increase your limits\.\s*Resets in (.+?)\.?$/i);
     if (quotaErrMatch) return value.replace(trimmed, `已达到个人额度上限。请升级订阅以提升额度限制。将在 ${translateDuration(quotaErrMatch[1])}后重置。`);
     quotaErrMatch = trimmed.match(/^Individual quota reached\.\s*Resets in (.+?)\.?$/i);
@@ -1148,6 +1156,12 @@
     if (approvalMatch) return value.replace(trimmed, `是，并在不属于项目时始终允许“${approvalMatch[1]}”`);
     approvalMatch = trimmed.match(/^Yes, and always allow '(.+)'$/s);
     if (approvalMatch) return value.replace(trimmed, `是，始终允许“${approvalMatch[1]}”`);
+    approvalMatch = trimmed.match(/^Yes, allow (.+?) in this conversation$/s);
+    if (approvalMatch) return value.replace(trimmed, `是，在本次对话中允许 ${approvalMatch[1]}`);
+    approvalMatch = trimmed.match(/^Yes, allow (.+?) in this project$/s);
+    if (approvalMatch) return value.replace(trimmed, `是，在当前项目中允许 ${approvalMatch[1]}`);
+    approvalMatch = trimmed.match(/^Yes, always allow (.+)$/s);
+    if (approvalMatch) return value.replace(trimmed, `是，始终允许 ${approvalMatch[1]}`);
     let readingMatch = trimmed.match(/^Reading\s+([A-Za-z0-9_.-]+(?:\s+[A-Za-z0-9_.-]+)*|[a-z]+:[^\s]+)$/);
     if (readingMatch) return value.replace(trimmed, `正在读取 ${readingMatch[1]}`);
     let allowQuestionMatch = trimmed.match(/^Allow (.+?)\?$/);
@@ -1733,6 +1747,24 @@
       const next = node.nextSibling;
       if (next && next.nodeType === Node.ELEMENT_NODE && /Legal Help|法律帮助/.test(next.textContent || "")) {
         setTranslatedText(node, "访问 ");
+        return;
+      }
+    }
+    if (trimmed === "No") {
+      const next = node.nextSibling;
+      if (next && /tell the agent what to do instead|改为告诉智能体/.test(next.textContent || next.nodeValue || "")) {
+        setTranslatedText(node, text.replace(trimmed, "否"));
+        return;
+      }
+    }
+    if ((trimmed === "Yes, allow" || trimmed === "Yes, always allow") && node.nextSibling && node.nextSibling.nodeType === Node.ELEMENT_NODE) {
+      setTranslatedText(node, text.replace(trimmed, trimmed === "Yes, allow" ? "是，允许" : "是，始终允许"));
+      return;
+    }
+    if ((trimmed === "in this conversation" || trimmed === "in this project") && node.previousSibling && node.previousSibling.nodeType === Node.ELEMENT_NODE) {
+      const pTxt = node.parentElement ? node.parentElement.textContent || "" : "";
+      if (pTxt.includes("Yes, allow") || pTxt.includes("是，允许")) {
+        setTranslatedText(node, text.replace(trimmed, trimmed === "in this conversation" ? "在本次对话中" : "在当前项目中"));
         return;
       }
     }

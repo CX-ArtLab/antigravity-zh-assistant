@@ -4,7 +4,7 @@ import Foundation
 import Darwin
 
 private let appName = "Antigravity 中文助手"
-private let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.6.43"
+private let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.6.44"
 private let manifestURL = URL(string: "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/translation/manifest.json")!
 
 private func assistantIconImage() -> NSImage {
@@ -130,7 +130,7 @@ private final class DevToolsDiscovery {
             let matches = pages.compactMap { page -> DevToolsTarget? in
                 guard (page["type"] as? String) == "page",
                       let rawURL = page["url"] as? String,
-                      rawURL.contains("127.0.0.1") || rawURL.contains("localhost"),
+                      rawURL.contains("127.0.0.1") || rawURL.contains("localhost") || rawURL.contains("[::1]"),
                       let rawWebSocket = page["webSocketDebuggerUrl"] as? String,
                       let webSocketURL = URL(string: rawWebSocket) else { return nil }
                 return .socket(webSocketURL)
@@ -299,13 +299,21 @@ private final class AppModel: ObservableObject {
             }
             guard allowLaunch else { throw error }
             guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier),
-                  let app = Bundle(url: appURL), app.bundleIdentifier == identifier,
-                  let executable = app.executableURL else {
+                  let app = Bundle(url: appURL), app.bundleIdentifier == identifier else {
                 throw AssistantError.notInstalled
             }
-            let pipe = try PrivateDevTools(executable: executable)
-            privateDevTools = pipe
-            return try await targets(from: pipe, waitForPage: true)
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+            task.arguments = ["-a", appURL.path, "--args", "--remote-debugging-port=0"]
+            try task.run()
+            task.waitUntilExit()
+            for _ in 0..<50 {
+                if let targets = try? await discovery.targets() {
+                    return targets
+                }
+                try await Task.sleep(nanoseconds: 400_000_000)
+            }
+            throw AssistantError.noTarget
         }
     }
 
@@ -314,7 +322,7 @@ private final class AppModel: ObservableObject {
         repeat {
             let reply = try await pipe.request("Target.getTargets")
             let pages = (reply["targetInfos"] as? [[String: Any]] ?? []).compactMap { target -> DevToolsTarget? in
-                guard target["type"] as? String == "page", target["title"] as? String == "Antigravity",
+                guard target["type"] as? String == "page",
                       let address = target["url"] as? String, let url = URL(string: address),
                       let host = url.host, ["127.0.0.1", "localhost", "[::1]"].contains(host),
                       let scheme = url.scheme, ["http", "https"].contains(scheme),

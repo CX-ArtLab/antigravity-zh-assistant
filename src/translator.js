@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.6.43";
+  const VERSION = "0.6.44";
   const DISABLED_KEY = "__antigravityZhAssistantDisabled";
   const AUTO_ADAPT = __AUTO_ADAPT__;
   const extraDictionary = Object.freeze(__EXTRA_TRANSLATIONS__);
@@ -807,8 +807,12 @@
     "managing-python-dependencies": "正确管理 Python 依赖，避免全局安装；适用于项目、Notebook、第三方库和虚拟环境配置。",
     "ml-best-practices": "机器学习和数据分析最佳实践，涵盖聚类、分类、回归、预测、统计检验、模型比较和 BigQuery ML。",
     "notebook-guidance": "使用 Jupyter Notebook 进行数据分析、探索和可视化，涵盖执行验证、依赖、绘图及 BigQuery 工作流。",
+    "orca-cli": "通过 orca CLI 操作由 Orca 托管的工作树、目录上下文、终端、仓库、自动化任务、工作树评论以及 Orca 内置浏览器。",
+    "orca-computer-use": "通过 orca computer 在后台操控本地应用窗口的图形界面（可访问性树、点击、输入、菜单、弹窗与截图），不抢占前景窗口或键鼠。",
+    "orchestration": "在独立的 Orca 工作智能体中运行任务并回收结果，支持多智能体并行拆分、任务 DAG 监控及跨智能体协作。",
     "skill-repair": "修复并重新安装失败的智能体技能，并在修复后精确更新 manifest.json。",
     "spanner-data": "探索 Spanner 数据库结构、发现表和图等对象，并执行自定义 SQL 查询。",
+    "swarm_pane": "仅适用于活动 /swarm 会话的协调者，用于编写集群界面概览的目标、工作分组和截图时间线；请在派发首批工作智能体前加载。",
     "automation": "交互式引导设计并创建定时后台自动化任务（如定时汇总邮件、每周待办等）。",
     "generative_ui": "在对话内或独立工件中渲染丰富的交互式 HTML 微件、图表、数据可视化与教育引导。",
     "mcp-app-development": "为 Antigravity 构建、打包和调试 MCP 应用：将 MCP 服务器工具的结果以交互式界面渲染在对话、侧边面板或侧边栏全屏页面中。",
@@ -1136,11 +1140,54 @@
     if (resFromMatch) return value.replace(trimmed, `来自 ${resFromMatch[1]} 的结果`);
     let startedNamedMatch = trimmed.match(/^Started\s+(?!from\b|during\b)(.+)$/);
     if (startedNamedMatch) return value.replace(trimmed, () => `已启动 ${startedNamedMatch[1]}`);
+    let runningNamedMatch = trimmed.match(/^Running\s+(?!commands?\b|processes\b|for\b|\(Dev\b)(.+)$/);
+    if (runningNamedMatch) return value.replace(trimmed, () => `正在运行 ${runningNamedMatch[1]}`);
     let usingBrowserMatch = trimmed.match(/^Using browser\s*·\s*(.+)$/i);
     if (usingBrowserMatch) {
       const sub = usingBrowserMatch[1].trim();
       const subZh = lookupDict(sub) || translateExact(sub, contextEl) || sub;
       return value.replace(trimmed, () => `正在使用浏览器 · ${subZh}`);
+    }
+    const reEphemeralSummary =
+      /^(Explored(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?|Ran\s+(?:\d+\s+)?commands?|Edited(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?)(?:,\s*(explored(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?|ran\s+(?:\d+\s+)?commands?|edited(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?))*$/i;
+    if (reEphemeralSummary.test(trimmed)) {
+      const clauseMap = {
+        explored: "已探索",
+        "explored file": "已探索文件",
+        "explored files": "已探索文件",
+        "explored artifact": "已探索产物",
+        "explored artifacts": "已探索产物",
+        "explored file and artifact": "已探索文件与产物",
+        "explored files and artifact": "已探索文件与产物",
+        "explored file and artifacts": "已探索文件与产物",
+        "explored files and artifacts": "已探索文件与产物",
+        "ran command": "已运行命令",
+        "ran commands": "已运行命令",
+        edited: "已编辑",
+        "edited file": "已编辑文件",
+        "edited files": "已编辑文件",
+        "edited artifact": "已编辑产物",
+        "edited artifacts": "已编辑产物",
+        "edited file and artifact": "已编辑文件与产物",
+        "edited files and artifact": "已编辑文件与产物",
+        "edited file and artifacts": "已编辑文件与产物",
+        "edited files and artifacts": "已编辑文件与产物"
+      };
+      const vMap = { explored: "已探索", edited: "已编辑", ran: "已运行" };
+      const nMap = { file: "个文件", files: "个文件", artifact: "个产物", artifacts: "个产物", command: "条命令", commands: "条命令" };
+      const translatedSummary = trimmed
+        .split(/,\s*/)
+        .map((part) => {
+          const low = part.trim().toLowerCase();
+          if (clauseMap[low]) return clauseMap[low];
+          const mCount = low.match(/^(explored|edited|ran)\s+(\d+)\s+(files?|artifacts?|commands?)$/);
+          if (mCount) return `${vMap[mCount[1]]} ${mCount[2]} ${nMap[mCount[3]]}`;
+          const mBoth = low.match(/^(explored|edited)\s+(\d+)\s+(files?|artifacts?)\s+and\s+(\d+)\s+(files?|artifacts?)$/);
+          if (mBoth) return `${vMap[mBoth[1]]} ${mBoth[2]} ${nMap[mBoth[3]]}和 ${mBoth[4]} ${nMap[mBoth[5]]}`;
+          return part.trim();
+        })
+        .join("、");
+      return value.replace(trimmed, () => translatedSummary);
     }
     let quotaErrMatch = trimmed.match(/^Individual quota reached\.\s*Please upgrade your subscription to increase your limits\.\s*Resets in (.+?)\.?$/i);
     if (quotaErrMatch) return value.replace(trimmed, `已达到个人额度上限。请升级订阅以提升额度限制。将在 ${translateDuration(quotaErrMatch[1])}后重置。`);

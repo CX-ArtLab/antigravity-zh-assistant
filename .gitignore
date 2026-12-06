@@ -5,3 +5,5 @@ dist/
 *.tmp
 *.download
 待适配词条.json
+__pycache__/
+*.pyc

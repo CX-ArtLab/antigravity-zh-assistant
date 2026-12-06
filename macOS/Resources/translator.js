@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.6.45";
+  const VERSION = "0.6.46";
   const DISABLED_KEY = "__antigravityZhAssistantDisabled";
   const AUTO_ADAPT = __AUTO_ADAPT__;
   const extraDictionary = Object.freeze(__EXTRA_TRANSLATIONS__);
@@ -1142,6 +1142,13 @@
     if (startedNamedMatch) return value.replace(trimmed, () => `已启动 ${startedNamedMatch[1]}`);
     let runningNamedMatch = trimmed.match(/^Running\s+(?!commands?\b|processes\b|for\b|\(Dev\b)(.+)$/);
     if (runningNamedMatch) return value.replace(trimmed, () => `正在运行 ${runningNamedMatch[1]}`);
+    let exitedCodeMatch = trimmed.match(/^(.*?)\s*·\s*Exited with code (-?\d+)$/);
+    if (exitedCodeMatch) {
+      const prefix = exitedCodeMatch[1].trim();
+      return value.replace(trimmed, () => (prefix ? `${prefix} · 退出码 ${exitedCodeMatch[2]}` : `· 退出码 ${exitedCodeMatch[2]}`));
+    }
+    let exitedOnlyMatch = trimmed.match(/^Exited with code (-?\d+)$/);
+    if (exitedOnlyMatch) return value.replace(trimmed, () => `退出码 ${exitedOnlyMatch[1]}`);
     let usingBrowserMatch = trimmed.match(/^Using browser\s*·\s*(.+)$/i);
     if (usingBrowserMatch) {
       const sub = usingBrowserMatch[1].trim();
@@ -1705,34 +1712,49 @@
     return Boolean(element.closest("[role='dialog'],[role='menu'],[role='listbox'],[role='option'],[role='tooltip'],[role='status'],[role='alert'],[role='note'],[role='region'],button,[aria-label],[data-tooltip-content],[data-tooltip],[data-title],[data-radix-popper-content-wrapper],[data-floating-ui-portal],.tooltip,.popover,[popover],[data-state]"));
   }
 
+  const discoveredUnknown = new Set();
+
+  function isTrackableUnknown(text, node) {
+    if (!isSafeUiTextNode(node)) return false;
+    if (text.length < 2 || text.length > 180 || !/[A-Za-z]{2}/.test(text)) return false;
+    if (/[\u3400-\u9fff]/.test(text)) return false;
+    if (/https?:|\\|\/Users\/|[{}<>]|^[A-Za-z]:/.test(text)) return false;
+    if (/^\.[a-zA-Z0-9._-]+$/.test(text)) return false;
+    if (/^#\d+\s*·/.test(text) || /^\d+px$/.test(text) || /^—\s*tok\/s$/.test(text)) return false;
+    if (/\.(?:cs|csproj|sln|json|js|ts|tsx|jsx|zip|png|jpg|jpeg|gif|svg|ico|md|txt|log|plist|swift|sh|yml|yaml|toml|lock|bak|tmp|env)$/i.test(text)) return false;
+    if (/^(?:LICENSE|LICENCE|README|CHANGELOG|Makefile|Dockerfile|Gemfile|Procfile)$/i.test(text)) return false;
+    if (/^(?:Resources|Sources|macOS|bin|dist|node_modules|obj|target|build|public|assets)$/i.test(text)) return false;
+    if (/^(?:Implementation Plan|Google Antigravity Current UI Design)$/i.test(text)) return false;
+    if (/^\/\//.test(text)) return false;
+    if (/^[a-z_$][a-z0-9_$]*(?:\.[a-z_$][a-z0-9_$]*)*[),;]?$/i.test(text) && text === text.toLowerCase()) return false;
+    if (/^[a-z]+(?:\s+[a-z]+){1,2}$/.test(text)) return false;
+    if (/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(text)) return false;
+    if (/^[A-Z][A-Za-z0-9_.-]*\s?\d+(?:\.\d+)+/.test(text)) return false;
+    if (/^[\w.+-]+@[\w.-]+$/.test(text)) return false;
+    if (/^Send feedback as /i.test(text)) return false;
+    const element = node.parentElement;
+    if (!element || typeof element.closest !== "function") return false;
+    if (element.closest("[data-file-uri],[data-diff-type],[data-line-start],.code-line,.token,[data-conversation-id],[data-cascade-id],[data-project-card],[data-quotable],[data-base-ui-portal],[data-testid*='conversation'],[data-testid*='chat-item'],[data-testid*='breadcrumb'],[data-testid*='context-menu'],[data-testid*='workspace'],[data-testid*='file'],[data-testid*='project'],[data-testid*='history'],[role='article'],.conversation-title,.chat-title,.workspace-title,.project-title,.file-name,.file-tree-item")) return false;
+    if (/^(?:git|npm|npx|pnpm|yarn|cargo|python|pip|powershell|bash|sh|cmd|curl|wget|dir|ls|cat)\s+/i.test(text)) return false;
+    if (Object.prototype.hasOwnProperty.call(skillSummaries, text)) return false;
+    if (["Antigravity", "Alt", "Ctrl", "Shift", "Tab", "Google AI Pro", "Google Chrome", "Google3", "notebooks", "visualization", "Previewing Local Project", "Running Application Locally", "Setting Language to Chinese"].includes(text)) return false;
+    return true;
+  }
+
   function collectUnknown() {
     const values = new Set();
+    for (const item of discoveredUnknown) {
+      if (typeof lookupDict(item) === "string" || translateExact(item, null)) {
+        discoveredUnknown.delete(item);
+      } else {
+        values.add(item);
+      }
+    }
     const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
     let node;
     while ((node = walker.nextNode())) {
-      if (!isSafeUiTextNode(node)) continue;
       const text = (node.nodeValue || "").trim();
-      if (text.length < 2 || text.length > 180 || !/[A-Za-z]{2}/.test(text)) continue;
-      if (/[\u3400-\u9fff]/.test(text)) continue;
-      if (/https?:|\\|\/Users\/|[{}<>]|^[A-Za-z]:/.test(text)) continue;
-      if (/^\.[a-zA-Z0-9._-]+$/.test(text)) continue;
-      if (/\.(?:cs|csproj|sln|json|js|ts|tsx|jsx|zip|png|jpg|jpeg|gif|svg|ico|md|txt|log|plist|swift|sh|yml|yaml|toml|lock|bak|tmp|env)$/i.test(text)) continue;
-      if (/^(?:LICENSE|LICENCE|README|CHANGELOG|Makefile|Dockerfile|Gemfile|Procfile)$/i.test(text)) continue;
-      if (/^(?:Resources|Sources|macOS|bin|dist|node_modules|obj|target|build|public|assets)$/i.test(text)) continue;
-      if (/^(?:Implementation Plan|Google Antigravity Current UI Design)$/i.test(text)) continue;
-      if (/^\/\//.test(text)) continue;
-      if (/^[a-z_$][a-z0-9_$]*(?:\.[a-z_$][a-z0-9_$]*)*[),;]?$/i.test(text) && text === text.toLowerCase()) continue;
-      if (/^[a-z]+(?:\s+[a-z]+){1,2}$/.test(text)) continue;
-      if (/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(text)) continue;
-      if (/^[A-Z][A-Za-z0-9_.-]*\s?\d+(?:\.\d+)+/.test(text)) continue;
-      if (/^[\w.+-]+@[\w.-]+$/.test(text)) continue;
-      if (/^Send feedback as /i.test(text)) continue;
-      const element = node.parentElement;
-      if (!element || typeof element.closest !== "function") continue;
-      if (element.closest("[data-file-uri],[data-diff-type],[data-line-start],.code-line,.token,[data-conversation-id],[data-cascade-id],[data-project-card],[data-quotable],[data-base-ui-portal],[data-testid*='conversation'],[data-testid*='chat-item'],[data-testid*='breadcrumb'],[data-testid*='context-menu'],[data-testid*='workspace'],[data-testid*='file'],[data-testid*='project'],[data-testid*='history'],[role='article'],.conversation-title,.chat-title,.workspace-title,.project-title,.file-name,.file-tree-item")) continue;
-      if (/^(?:git|npm|npx|pnpm|yarn|cargo|python|pip|powershell|bash|sh|cmd|curl|wget|dir|ls|cat)\s+/i.test(text)) continue;
-      if (Object.prototype.hasOwnProperty.call(skillSummaries, text)) continue;
-      if (["Antigravity", "Alt", "Ctrl", "Shift", "Tab", "Google AI Pro", "Google Chrome", "Google3", "notebooks", "visualization", "Previewing Local Project", "Running Application Locally", "Setting Language to Chinese"].includes(text)) continue;
+      if (!isTrackableUnknown(text, node)) continue;
       if (typeof lookupDict(text) === "string") continue;
       if (translateExact(text, node.parentElement)) continue;
       values.add(text);
@@ -1836,9 +1858,14 @@
       if (translated !== current || !rec || rec.sig !== PACK_SIGNATURE) {
         setTranslatedText(node, translated);
       }
-    } else if (rec && rec.last === current) {
-      node.nodeValue = rec.orig;
-      originalTextNodes.delete(node);
+    } else {
+      if (rec && rec.last === current) {
+        node.nodeValue = rec.orig;
+        originalTextNodes.delete(node);
+      }
+      if (discoveredUnknown.size < 500 && isTrackableUnknown(trimmed, node)) {
+        discoveredUnknown.add(trimmed);
+      }
     }
   }
 

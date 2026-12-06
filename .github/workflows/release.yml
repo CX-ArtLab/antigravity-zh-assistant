@@ -111,25 +111,8 @@ jobs:
           PREV_TAG=""
           if [ -n "$ADAPTED_VER" ]; then
             REL_JSON="$(gh release list --repo "${{ github.repository }}" --limit 30 --json tagName,name 2>/dev/null || echo '[]')"
-            OLD_SAME_TAGS="$(printf '%s' "$REL_JSON" | python3 -c '
-import json, sys
-adapted, cur = sys.argv[1], sys.argv[2]
-suffix = f"（适配 Antigravity {adapted}）"
-for r in json.load(sys.stdin):
-    t, n = r.get("tagName", ""), r.get("name", "")
-    if t and t != cur and suffix in n:
-        print(t)
-' "$ADAPTED_VER" "$TAG" || true)"
-            PREV_TAG="$(printf '%s' "$REL_JSON" | python3 -c '
-import json, sys
-adapted, cur = sys.argv[1], sys.argv[2]
-suffix = f"（适配 Antigravity {adapted}）"
-for r in json.load(sys.stdin):
-    t, n = r.get("tagName", ""), r.get("name", "")
-    if t and t != cur and suffix not in n:
-        print(t)
-        break
-' "$ADAPTED_VER" "$TAG" || true)"
+            OLD_SAME_TAGS="$(printf '%s' "$REL_JSON" | python3 -c 'import json,sys; s=f"（适配 Antigravity {sys.argv[1]}）"; print("\n".join(r["tagName"] for r in json.load(sys.stdin) if r.get("tagName") and r["tagName"]!=sys.argv[2] and s in r.get("name","")))' "$ADAPTED_VER" "$TAG" || true)"
+            PREV_TAG="$(printf '%s' "$REL_JSON" | python3 -c 'import json,sys; s=f"（适配 Antigravity {sys.argv[1]}）"; print(next((r["tagName"] for r in json.load(sys.stdin) if r.get("tagName") and r["tagName"]!=sys.argv[2] and s not in r.get("name","")), ""))' "$ADAPTED_VER" "$TAG" || true)"
           fi
           if [ -z "$PREV_TAG" ]; then
             PREV_TAG="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"

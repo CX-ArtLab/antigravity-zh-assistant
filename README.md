@@ -1,10 +1,15 @@
 <div align="center">
   <img src="src/Assets/assistant-icon.png" width="128" height="128" alt="Antigravity 中文助手 图标" />
   <h1>Antigravity 中文助手</h1>
-  <p>面向 Windows / macOS (Apple Silicon) 的 Google Antigravity 极简外挂式界面汉化伴侣</p>
+  <p>面向 Windows / macOS (Apple Silicon) / Linux (实验性) 的 Google Antigravity 极简外挂式界面汉化伴侣</p>
 </div>
 
-**Antigravity 中文助手**（`AntigravityZhAssistant`）是一个专为 Google Antigravity 桌面环境打造的非官方外挂式汉化伴侣程序。它通过 Chromium 本地调试接口（CDP）实现运行时界面汉化，不修改 Antigravity 官方二进制执行文件和核心签名，不破坏智能体执行与工作区沙箱功能，支持一键应用全中文界面，并随时可一键无损还原官方原版英文。
+**Antigravity 中文助手**（`AntigravityZhAssistant`）是一个专为 Google Antigravity 桌面环境打造的非官方外挂式汉化伴侣程序。它通过 Chromium 本地调试接口（CDP）实现运行时界面汉化，**完全不修改 Antigravity 官方安装包、二进制文件与数字签名**，不破坏智能体执行与工作区沙箱功能，支持一键应用全中文界面，并随时可一键无损还原官方原版英文。
+
+## 为什么选择外挂式方案？
+
+- **非侵入、风险最小**：区别于直接修改或覆盖 Antigravity 安装目录内文件（如替换 `resources/app` 或修补核心脚本）的侵入式汉化补丁，本助手采用纯外挂的纯内存运行时 DOM 注入机制，**不改动官方程序目录中的任何文件、校验和或数字签名**，也不会因官方升级导致文件冲突损坏。
+- **随时可弃、零残留**：只要退出助手、点击一键还原，或直接删除助手程序，你的 Antigravity 仍然是 100% 完整的官方原版，不留任何文件修改痕迹。
 
 ---
 
@@ -26,19 +31,31 @@
 
 1. 从 [Releases](https://github.com/CX-ArtLab/antigravity-zh-assistant/releases/latest) 下载最新版本的 `AntigravityZhAssistant-macOS-apple-silicon.zip`。
 2. 双击解压得到 `AntigravityZhAssistant-macOS-apple-silicon.app`，将其拖入 **“访达 (Finder) -> 应用程序 (/Applications)”** 中。
-3. 打开助手，点击主卡片按钮（默认显示 **“尚未汉化”**）。助手可以连接已经可用的调试接口，也可以用进程之间的私有管道启动 Antigravity（用私有管道启动时无需开放 TCP 调试端口）。
+3. 打开助手，点击主卡片按钮（默认显示 **“尚未汉化”**）。助手会自动通过系统 `open` 携带 `--remote-debugging-port=0` 启动 Antigravity，并通过本地 DevTools 调试端口自动发现与注入汉化。
+   - 若 Antigravity 此前已自行打开但未开启调试接口，保存好当前工作并退出 Antigravity 后，再通过助手启动或开启 **“无感启动”** 即可。关闭或退出助手不会强制关闭已经运行的 Antigravity。
 4. 如需同步最新词典、开机自启、冷启动接力或后台静默驻留，可按需勾选界面中的以下选项（点击底部 **“更新词典”** 可随时手动在线更新词库）：
    - **自动更新**：自动同步词典并检测 Antigravity 新版本。
    - **开机启动**：随 macOS 登录自动启动助手。
    - **无感启动**：若你在 Antigravity 启动后 12 秒内通过官方图标冷启动且未带调试接口，助手会自动接力重开并应用汉化（不会中断已运行超过 12 秒的活跃会话）。
    - **静默运行**：开启后隐藏下方程序坞（Dock）图标，启动或关闭主窗口时转为后台静默运行，仅在顶部菜单栏保留小图标；需要再次显示窗口时，**重新打开本程序**（在“应用程序”或 Spotlight 中再次点击）或点击**顶部菜单栏小图标 → 打开主窗口**即可呼出界面。配合 **“开机启动”** 与 **“无感启动”** 使用可实现全程无打扰后台汉化。
 
-如果 Antigravity 已经打开，但没有可连接的调试接口，请保存工作，退出 Antigravity 后再点击助手主按钮启动。助手会在退出时提醒你保存工作，因为关闭私有管道也会关闭它启动的 Antigravity。强制退出助手也可能关闭 Antigravity，建议先保存工作。
-
 > **Gatekeeper 安全提示**：由于开源程序未购买 Apple 开发者企业签名证书，若首次打开弹出安全提示，可前往 **“系统设置 -> 隐私与安全性”** 点击 **“仍要打开”**；或在终端中执行：
 > ```bash
 > xattr -cr /Applications/AntigravityZhAssistant-macOS-apple-silicon.app
 > ```
+
+### Linux 用户使用（实验性支持）
+
+1. 从 [Releases](https://github.com/CX-ArtLab/antigravity-zh-assistant/releases/latest) 下载 `AntigravityZhAssistant-linux.tar.gz` 并解压。
+2. 基于系统自带 **Python 3（3.8+）标准库** 实现，零外部第三方依赖、免安装 GUI 运行库：
+   - **直接运行**：进入解压目录执行 `python3 antigravity-zh.py` 即可拉起 Antigravity 并自动注入汉化（会自动检查在线词典更新并复用本地离线词库）。
+   - **注册命令与桌面图标**：运行 `bash install.sh` 安装到用户目录并注册 `antigravity-zh` 命令及桌面应用入口。
+3. 常用选项：
+   - 指定 Antigravity 路径：`ANTIGRAVITY_BIN=/path/to/antigravity antigravity-zh` 或 `python3 antigravity-zh.py --bin /path/to/antigravity`
+   - 一键还原当前所有页面为英文：`antigravity-zh --restore`
+   - 完全卸载：运行 `bash install.sh` 后会输出一行 `rm -rf` 卸载清理命令，执行即可零残留移除。
+
+> **实验性说明**：Linux 桌面发行版与安装路径（`.tar.gz` / Snap / 第三方包）差异较大，目前作为实验性支持提供，如遇到特定发行版路径识别或窗口问题，欢迎提交 Issue 反馈。
 
 ---
 
@@ -50,7 +67,7 @@
 
 ## 当前功能特性
 
-- **双端原生跨平台支持**：同时提供 Windows 原生高性能单文件客户端与 macOS (Apple Silicon M1/M2/M3/M4) 原生 SwiftUI 客户端。
+- **全平台极简支持**：提供 Windows 原生单文件客户端、macOS (Apple Silicon) 原生 SwiftUI 客户端，以及零依赖的 Linux（实验性）Python 启动器。
 - **非侵入式运行时注入**：采用 CDP 本地安全通道进行界面元素翻译，不修改官方原程序文件与签名，保障智能体安全策略与运行沙箱完整无损。
 - **安全过滤与智能避让**：精准匹配系统与菜单文案，自动严格避让用户输入框、代码块、终端编辑区、对话消息、项目私有文件以及可编辑区域。
 - **一键应用与一键还原**：内存状态即时切换，随时可一键无缝还原官方原版英文界面。
@@ -68,6 +85,7 @@
 | :--- | :--- | :--- | :--- |
 | **Windows** | Windows 10 / 11（64 位） | x64 / ARM64 (兼容层) | 官方 Google Antigravity 客户端 |
 | **macOS** | macOS 12 Monterey 及更高 | Apple Silicon (M1/M2/M3/M4) | 官方 Google Antigravity for Mac |
+| **Linux（实验性）** | 主流桌面发行版（Ubuntu / Debian / Fedora / Arch 等） | x86_64 / ARM64（Python 3.8+） | 官方 Google Antigravity for Linux |
 
 ---
 

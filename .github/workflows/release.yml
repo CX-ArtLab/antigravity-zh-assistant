@@ -64,6 +64,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Package Linux tar.gz
+        run: |
+          STAGE_PARENT="$(mktemp -d)"
+          STAGE_DIR="$STAGE_PARENT/AntigravityZhAssistant-linux"
+          mkdir -p "$STAGE_DIR" dist
+          cp linux/antigravity-zh.py linux/install.sh src/translator.js translation/translation-pack.json translation/manifest.json src/Assets/assistant-icon.png README.md LICENSE "$STAGE_DIR/"
+          chmod +x "$STAGE_DIR/antigravity-zh.py" "$STAGE_DIR/install.sh"
+          tar -czf dist/AntigravityZhAssistant-linux.tar.gz -C "$STAGE_PARENT" AntigravityZhAssistant-linux
+          rm -rf "$STAGE_PARENT"
       - name: Publish tagged release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,10 +110,11 @@ jobs:
             echo ""
             echo "### 安装说明"
             echo "- **Windows**：下载 \`AntigravityZhAssistant-windows.zip\` 解压后直接运行 \`AntigravityZhAssistant.exe\`。"
-            echo "- **macOS (Apple Silicon)**：下载 \`AntigravityZhAssistant-macOS-apple-silicon.zip\` 解压后将 \`Antigravity 中文助手.app\` 拖入「应用程序」文件夹。"
+            echo "- **macOS (Apple Silicon)**：下载 \`AntigravityZhAssistant-macOS-apple-silicon.zip\` 解压后将 \`AntigravityZhAssistant-macOS-apple-silicon.app\` 拖入「应用程序」文件夹。"
+            echo "- **Linux（实验性）**：下载 \`AntigravityZhAssistant-linux.tar.gz\` 解压后运行 \`bash install.sh\`，或直接执行 \`python3 antigravity-zh.py\`。"
             if [ -n "$PREV_TAG" ]; then
               echo ""
               echo "[查看完整代码对比](https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${TAG})"
             fi
           } > "$NOTES_FILE"
-          gh release create "$TAG" dist/*.zip --repo "${{ github.repository }}" --notes-file "$NOTES_FILE" --title "$TITLE"
+          gh release create "$TAG" dist/*.zip dist/*.tar.gz --repo "${{ github.repository }}" --notes-file "$NOTES_FILE" --title "$TITLE"

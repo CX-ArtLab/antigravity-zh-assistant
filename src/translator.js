@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.6.44";
+  const VERSION = "0.6.45";
   const DISABLED_KEY = "__antigravityZhAssistantDisabled";
   const AUTO_ADAPT = __AUTO_ADAPT__;
   const extraDictionary = Object.freeze(__EXTRA_TRANSLATIONS__);
@@ -1511,6 +1511,10 @@
     if (match) return value.replace(trimmed, `${match[1]}小时`);
     match = trimmed.match(/^(\d+)min$/);
     if (match) return value.replace(trimmed, `${match[1]}分钟`);
+    match = trimmed.match(/^(\d+)m\s+(\d+)s$/);
+    if (match) return value.replace(trimmed, `${match[1]}分 ${match[2]}秒`);
+    match = trimmed.match(/^(\d+)s$/);
+    if (match) return value.replace(trimmed, `${match[1]}秒`);
     match = trimmed.match(/^Select model, current: (.+)$/);
     if (match) return value.replace(trimmed, `选择模型，当前：${match[1]}`);
     match = trimmed.match(/^Show (\d+) breakdowns?$/);

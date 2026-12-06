@@ -4,7 +4,7 @@ import Foundation
 import Darwin
 
 private let appName = "Antigravity 中文助手"
-private let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.6.47"
+private let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.6.48"
 private let manifestURL = URL(string: "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/translation/manifest.json")!
 private let latestAppURL = URL(string: "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/updates/latest.json")!
 private let defaultMacZipURL = URL(string: "https://github.com/CX-ARTLab/antigravity-zh-assistant/releases/latest/download/AntigravityZhAssistant-macOS-apple-silicon.zip")!
@@ -151,6 +151,7 @@ private final class AppModel: ObservableObject {
     @Published var launchAtLogin: Bool
     @Published var seamlessLaunch: Bool
     @Published var silentMode: Bool
+    @Published var showMenuBarIcon: Bool
     @Published var antigravityVersion = "未检测"
     @Published var adaptedAntigravityVersion = ""
     @Published var unknownCount = 0
@@ -158,6 +159,7 @@ private final class AppModel: ObservableObject {
     @Published var isUpdatingApp = false
 
     var onSilentModeChanged: ((Bool) -> Void)?
+    var onMenuBarIconChanged: ((Bool) -> Void)?
     var hasVisibleMainWindow: (() -> Bool)?
 
     private var translationPack: [String: String] = [:]
@@ -184,6 +186,7 @@ private final class AppModel: ObservableObject {
         launchAtLogin = LaunchAtLogin.isEnabled
         seamlessLaunch = UserDefaults.standard.bool(forKey: "SeamlessLaunch")
         silentMode = UserDefaults.standard.bool(forKey: "SilentMode")
+        showMenuBarIcon = UserDefaults.standard.bool(forKey: "ShowMenuBarIcon")
         translationPack = Self.loadTranslationPack()
         adaptedAntigravityVersion = Self.effectiveAdaptedAntigravityVersion()
         antigravityVersion = detectAntigravityVersion()
@@ -371,16 +374,30 @@ private final class AppModel: ObservableObject {
         syncKnownPIDs()
     }
 
+    func setShowMenuBarIcon(_ value: Bool) {
+        showMenuBarIcon = value
+        UserDefaults.standard.set(value, forKey: "ShowMenuBarIcon")
+        onMenuBarIconChanged?(value)
+    }
+
     func setSilentMode(_ value: Bool) {
         if value && !silentMode {
             let alert = NSAlert()
             alert.alertStyle = .informational
             alert.messageText = "已开启静默运行"
-            alert.informativeText = "开启后将隐藏主窗口，并不再显示在下方程序坞（Dock）中；平时在后台安静守护，不会打扰您。\n\n如需调整任何参数，只需重新运行本程序（或点击顶部菜单栏小图标），即可随时调出窗口。"
+            alert.informativeText = "开启后将隐藏主窗口，并不再显示在下方程序坞（Dock）中；平时在后台安静守护，不会打扰您。\n\n如需调整任何参数，只需重新运行本程序即可随时调出窗口。"
+            let menuBarCheck = NSButton(checkboxWithTitle: "同时在顶部菜单栏保留小图标", target: nil, action: nil)
+            menuBarCheck.state = showMenuBarIcon ? .on : .off
+            menuBarCheck.sizeToFit()
+            alert.accessoryView = menuBarCheck
             alert.addButton(withTitle: "好的，转入后台")
             alert.addButton(withTitle: "取消")
             if alert.runModal() != .alertFirstButtonReturn {
                 return
+            }
+            let keepIcon = (menuBarCheck.state == .on)
+            if keepIcon != showMenuBarIcon {
+                setShowMenuBarIcon(keepIcon)
             }
         }
         silentMode = value
@@ -836,7 +853,7 @@ private struct ContentView: View {
         ZStack {
             Color(red: 0.93, green: 0.94, blue: 0.96).ignoresSafeArea()
             VStack(spacing: 0) {
-                Spacer().frame(height: 68)
+                Spacer().frame(height: 52)
                 ZStack {
                     Circle()
                         .fill(RadialGradient(colors: [Color.cyan.opacity(0.25), .clear], center: .center, startRadius: 0, endRadius: 72))
@@ -896,17 +913,20 @@ private struct ContentView: View {
                                 .frame(width: 96, alignment: .leading)
                                 .help("开启后隐藏本窗口和下方程序坞（Dock）图标，安静在后台运行；想改设置时再打开一次本程序即可。")
                         }
+                        Toggle("显示顶部菜单栏图标", isOn: Binding(get: { model.showMenuBarIcon }, set: model.setShowMenuBarIcon))
+                            .frame(width: 212, alignment: .leading)
+                            .help("在屏幕顶部菜单栏保留一个小图标，方便快捷调出窗口或退出助手。")
                     }
                     .toggleStyle(.checkbox)
                     .font(.system(size: 14))
                     .foregroundColor(Color(red: 0.30, green: 0.31, blue: 0.42))
-                    .padding(.top, 16)
+                    .padding(.top, 14)
                 }
-                .frame(width: 344, height: 194)
+                .frame(width: 344, height: 220)
                 .background(Color(red: 0.925, green: 0.937, blue: 0.949))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.gray.opacity(0.24)))
-                .padding(.top, 32)
+                .padding(.top, 24)
                 Text(infoLineText)
                     .font(.system(size: 13))
                     .foregroundColor(
@@ -964,6 +984,10 @@ private final class AssistantAppDelegate: NSObject, NSApplicationDelegate, NSWin
         model.onSilentModeChanged = { [weak self] enabled in
             self?.applySilentMode(enabled, hideImmediately: enabled)
         }
+        model.onMenuBarIconChanged = { [weak self] show in
+            self?.updateStatusItemVisibility(show)
+        }
+        updateStatusItemVisibility(model.showMenuBarIcon)
         applySilentMode(model.silentMode, hideImmediately: model.silentMode || startedAtLogin)
         if startedAtLogin {
             Task { await model.applyLocalization(silent: true) }
@@ -984,9 +1008,18 @@ private final class AssistantAppDelegate: NSObject, NSApplicationDelegate, NSWin
         }
     }
 
-    private func applySilentMode(_ enabled: Bool, hideImmediately: Bool) {
-        if enabled {
+    private func updateStatusItemVisibility(_ show: Bool) {
+        if show {
             ensureStatusItem()
+        } else if let existing = statusItem {
+            NSStatusBar.system.removeStatusItem(existing)
+            statusItem = nil
+        }
+    }
+
+    private func applySilentMode(_ enabled: Bool, hideImmediately: Bool) {
+        updateStatusItemVisibility(model.showMenuBarIcon)
+        if enabled {
             if hideImmediately {
                 mainWindow?.orderOut(nil)
                 for win in NSApp.windows where win != statusItem?.button?.window {
@@ -995,10 +1028,6 @@ private final class AssistantAppDelegate: NSObject, NSApplicationDelegate, NSWin
                 NSApp.setActivationPolicy(.accessory)
             }
         } else {
-            if let existing = statusItem {
-                NSStatusBar.system.removeStatusItem(existing)
-                statusItem = nil
-            }
             NSApp.setActivationPolicy(.regular)
             showMainWindow()
         }
@@ -1022,6 +1051,10 @@ private final class AssistantAppDelegate: NSObject, NSApplicationDelegate, NSWin
         toggleItem.target = self
         menu.addItem(toggleItem)
 
+        let hideIconItem = NSMenuItem(title: "隐藏顶部菜单栏图标", action: #selector(hideMenuBarIconFromMenu), keyEquivalent: "")
+        hideIconItem.target = self
+        menu.addItem(hideIconItem)
+
         menu.addItem(NSMenuItem.separator())
 
         let quitItem = NSMenuItem(title: "退出助手", action: #selector(quitFromMenu), keyEquivalent: "q")
@@ -1034,13 +1067,20 @@ private final class AssistantAppDelegate: NSObject, NSApplicationDelegate, NSWin
 
     @objc func showMainWindow() {
         NSApp.setActivationPolicy(.regular)
-        guard let window = mainWindow ?? NSApp.windows.first else { return }
+        let fallback = NSApp.windows.first { win in
+            win != statusItem?.button?.window && win.className != "NSStatusBarWindow"
+        }
+        guard let window = mainWindow ?? fallback else { return }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func toggleLocalizationFromMenu() {
         Task { await model.toggleLocalization() }
+    }
+
+    @objc private func hideMenuBarIconFromMenu() {
+        model.setShowMenuBarIcon(false)
     }
 
     @objc private func quitFromMenu() {

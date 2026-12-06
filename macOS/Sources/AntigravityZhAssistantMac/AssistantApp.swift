@@ -402,8 +402,16 @@ private final class AppModel: ObservableObject {
         return true
     }
 
+    private static func cacheBustedURL(_ url: URL) -> URL {
+        guard var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        var items = comps.queryItems ?? []
+        items.append(URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970))))
+        comps.queryItems = items
+        return comps.url ?? url
+    }
+
     private func updateTranslationPack() async throws {
-        let (manifestData, _) = try await URLSession.shared.data(from: manifestURL)
+        let (manifestData, _) = try await URLSession.shared.data(from: Self.cacheBustedURL(manifestURL))
         guard let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
               let version = manifest["version"] as? String,
               let packString = manifest["packUrl"] as? String,
@@ -411,7 +419,7 @@ private final class AppModel: ObservableObject {
         let bundledVersion = Self.bundledTranslationPackVersion()
         guard Self.comparePackVersions(version, bundledVersion) == .orderedDescending else { return }
         if UserDefaults.standard.string(forKey: "TranslationPackVersion") == version { return }
-        let (packData, _) = try await URLSession.shared.data(from: url)
+        let (packData, _) = try await URLSession.shared.data(from: Self.cacheBustedURL(url))
         guard let pack = try JSONSerialization.jsonObject(with: packData) as? [String: String], !pack.isEmpty else { return }
         translationPack = Self.addingMacOSOverrides(to: pack)
         try packData.write(to: Self.dataDirectory().appendingPathComponent("translation-pack.json"), options: .atomic)
@@ -423,7 +431,7 @@ private final class AppModel: ObservableObject {
         isBusy = true
         detail = "正在检查词典..."
         do {
-            let (manifestData, _) = try await URLSession.shared.data(from: manifestURL)
+            let (manifestData, _) = try await URLSession.shared.data(from: Self.cacheBustedURL(manifestURL))
             guard let manifest = try JSONSerialization.jsonObject(with: manifestData) as? [String: Any],
                   let version = manifest["version"] as? String,
                   let packString = manifest["packUrl"] as? String,
@@ -447,7 +455,7 @@ private final class AppModel: ObservableObject {
                 return
             }
             detail = "正在下载词典..."
-            let (packData, _) = try await URLSession.shared.data(from: url)
+            let (packData, _) = try await URLSession.shared.data(from: Self.cacheBustedURL(url))
             guard let pack = try JSONSerialization.jsonObject(with: packData) as? [String: String], !pack.isEmpty else {
                 detail = "下载的词典内容为空。"
                 isBusy = false

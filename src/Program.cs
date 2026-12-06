@@ -1403,11 +1403,16 @@ namespace AntigravityZhAssistant
             }
         }
 
+        private static string WithCacheBust(string url)
+        {
+            return url + (url.Contains("?") ? "&" : "?") + "t=" + DateTime.UtcNow.Ticks;
+        }
+
         private async Task TryUpdateTranslationPackAsync()
         {
             try
             {
-                string manifestJson = await updateHttp.GetStringAsync(PackManifestUrl);
+                string manifestJson = await updateHttp.GetStringAsync(WithCacheBust(PackManifestUrl));
                 JavaScriptSerializer serializer = new JavaScriptSerializer();
                 IDictionary manifest = serializer.DeserializeObject(manifestJson) as IDictionary;
                 if (manifest == null) return;
@@ -1417,7 +1422,7 @@ namespace AntigravityZhAssistant
                 if (ComparePackVersions(remoteVersion, bundledPackVersion) <= 0) return;
                 if (string.Equals(GetPackVersion(), remoteVersion, StringComparison.OrdinalIgnoreCase) && File.Exists(PackPath)) return;
 
-                string packJson = await updateHttp.GetStringAsync(packUrl);
+                string packJson = await updateHttp.GetStringAsync(WithCacheBust(packUrl));
                 Dictionary<string, string> translations = serializer.Deserialize<Dictionary<string, string>>(packJson);
                 if (translations == null || translations.Count == 0) return;
                 foreach (KeyValuePair<string, string> item in translations)
@@ -1446,7 +1451,7 @@ namespace AntigravityZhAssistant
             updatePackLink.Text = "正在检查词典...";
             try
             {
-                string manifestJson = await updateHttp.GetStringAsync(PackManifestUrl);
+                string manifestJson = await updateHttp.GetStringAsync(WithCacheBust(PackManifestUrl));
                 JavaScriptSerializer serializer = new JavaScriptSerializer();
                 IDictionary manifest = serializer.DeserializeObject(manifestJson) as IDictionary;
                 if (manifest == null)
@@ -1479,7 +1484,7 @@ namespace AntigravityZhAssistant
                 }
 
                 updatePackLink.Text = "正在下载词典...";
-                string packJson = await updateHttp.GetStringAsync(packUrl);
+                string packJson = await updateHttp.GetStringAsync(WithCacheBust(packUrl));
                 Dictionary<string, string> translations = serializer.Deserialize<Dictionary<string, string>>(packJson);
                 if (translations == null || translations.Count == 0)
                 {

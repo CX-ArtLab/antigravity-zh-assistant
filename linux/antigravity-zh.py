@@ -88,7 +88,8 @@ def load_translation_pack(bundled_pack: pathlib.Path, allow_update: bool) -> dic
     if not allow_update:
         return pack_data
     try:
-        req = urllib.request.Request(MANIFEST_URL, headers={"User-Agent": f"AntigravityZhAssistant/{VERSION}"})
+        manifest_url = f"{MANIFEST_URL}?t={int(time.time())}"
+        req = urllib.request.Request(manifest_url, headers={"User-Agent": f"AntigravityZhAssistant/{VERSION}"})
         with urllib.request.urlopen(req, timeout=4) as resp:
             remote_manifest = json.loads(resp.read().decode("utf-8"))
         local_version = ""
@@ -100,7 +101,8 @@ def load_translation_pack(bundled_pack: pathlib.Path, allow_update: bool) -> dic
         remote_version = remote_manifest.get("version", "")
         pack_url = remote_manifest.get("packUrl", "")
         if remote_version and pack_url and (remote_version != local_version or not cached_pack.is_file()):
-            pack_req = urllib.request.Request(pack_url, headers={"User-Agent": f"AntigravityZhAssistant/{VERSION}"})
+            sep = "&" if "?" in pack_url else "?"
+            pack_req = urllib.request.Request(f"{pack_url}{sep}t={int(time.time())}", headers={"User-Agent": f"AntigravityZhAssistant/{VERSION}"})
             with urllib.request.urlopen(pack_req, timeout=8) as p_resp:
                 raw_pack = p_resp.read().decode("utf-8")
             parsed_pack = json.loads(raw_pack)

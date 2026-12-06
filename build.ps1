@@ -25,6 +25,8 @@ New-Item -ItemType Directory -Path $outputRoot -Force | Out-Null
     /reference:System.Drawing.dll `
     /reference:System.Windows.Forms.dll `
     /reference:System.Net.Http.dll `
+    /reference:System.IO.Compression.dll `
+    /reference:System.IO.Compression.FileSystem.dll `
     /reference:System.Web.Extensions.dll `
     "/resource:$sourceRoot\translator.js,TranslatorJs" `
     "/resource:$projectRoot\translation\translation-pack.json,BundledTranslationPack" `

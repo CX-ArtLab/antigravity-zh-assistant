@@ -1,5 +1,6 @@
 {
-  "version": "0.6.46",
+  "version": "0.6.47",
   "releaseUrl": "https://github.com/CX-ARTLab/antigravity-zh-assistant/releases/latest",
-  "downloadUrl": "https://github.com/CX-ARTLab/antigravity-zh-assistant/releases/latest/download/AntigravityZhAssistant-windows.zip"
+  "downloadUrl": "https://github.com/CX-ARTLab/antigravity-zh-assistant/releases/latest/download/AntigravityZhAssistant-windows.zip",
+  "macosDownloadUrl": "https://github.com/CX-ARTLab/antigravity-zh-assistant/releases/latest/download/AntigravityZhAssistant-macOS-apple-silicon.zip"
 }

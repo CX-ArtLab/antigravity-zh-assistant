@@ -18,7 +18,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "0.6.46"
+VERSION = "0.6.47"
 MANIFEST_URL = "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/translation/manifest.json"
 CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or (pathlib.Path.home() / ".cache")) / "antigravity-zh-assistant"
 
@@ -65,33 +65,86 @@ def find_antigravity_bin(explicit: str | None) -> str | None:
     return None
 
 
-def resolve_resource_paths() -> tuple[pathlib.Path, pathlib.Path]:
+def resolve_resource_paths() -> tuple[pathlib.Path, pathlib.Path, pathlib.Path | None]:
     here = pathlib.Path(__file__).resolve().parent
     js_candidates = [here / "translator.js", here.parent / "src" / "translator.js"]
     pack_candidates = [here / "translation-pack.json", here.parent / "translation" / "translation-pack.json"]
+    manifest_candidates = [here / "manifest.json", here.parent / "translation" / "manifest.json"]
     js_path = next((p for p in js_candidates if p.is_file()), None)
     pack_path = next((p for p in pack_candidates if p.is_file()), None)
+    manifest_path = next((p for p in manifest_candidates if p.is_file()), None)
     if not js_path or not pack_path:
         raise FileNotFoundError("找不到 translator.js 或 translation-pack.json，请确认安装包文件完整。")
-    return js_path, pack_path
+    return js_path, pack_path, manifest_path
 
 
-def load_translation_pack(bundled_pack: pathlib.Path, allow_update: bool) -> dict[str, str]:
+def _parse_ver(ver: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for piece in ver.strip().split("."):
+        digits = "".join(ch for ch in piece if ch.isdigit())
+        if not digits:
+            break
+        parts.append(int(digits))
+    return tuple(parts)
+
+
+def detect_antigravity_version(binary: str | None) -> str:
+    candidates: list[pathlib.Path] = []
+    if binary:
+        real_bin = pathlib.Path(binary).resolve()
+        candidates.extend([
+            real_bin.parent / "resources" / "app" / "package.json",
+            real_bin.parent.parent / "share" / "antigravity" / "resources" / "app" / "package.json",
+        ])
+    candidates.extend([
+        pathlib.Path("/opt/Antigravity/resources/app/package.json"),
+        pathlib.Path("/opt/antigravity/resources/app/package.json"),
+        pathlib.Path("/usr/share/antigravity/resources/app/package.json"),
+        pathlib.Path("/snap/antigravity-ide/current/resources/app/package.json"),
+    ])
+    for pkg in candidates:
+        if pkg.is_file():
+            try:
+                ver = json.loads(pkg.read_text(encoding="utf-8")).get("version", "")
+                if ver:
+                    return str(ver)
+            except Exception:
+                continue
+    return ""
+
+
+def load_translation_pack(bundled_pack: pathlib.Path, bundled_manifest: pathlib.Path | None, allow_update: bool) -> tuple[dict[str, str], str]:
     pack_data = json.loads(bundled_pack.read_text(encoding="utf-8"))
+    adapted_ver = ""
+    if bundled_manifest and bundled_manifest.is_file():
+        try:
+            adapted_ver = json.loads(bundled_manifest.read_text(encoding="utf-8")).get("adaptedAntigravityVersion", "")
+        except Exception:
+            pass
     cached_pack = CACHE_DIR / "translation-pack.json"
     cached_manifest = CACHE_DIR / "manifest.json"
+    if cached_manifest.is_file():
+        try:
+            c_adapted = json.loads(cached_manifest.read_text(encoding="utf-8")).get("adaptedAntigravityVersion", "")
+            if c_adapted and (not adapted_ver or _parse_ver(c_adapted) > _parse_ver(adapted_ver)):
+                adapted_ver = c_adapted
+        except Exception:
+            pass
     if cached_pack.is_file():
         try:
             pack_data = json.loads(cached_pack.read_text(encoding="utf-8"))
         except Exception:
             pass
     if not allow_update:
-        return pack_data
+        return pack_data, adapted_ver
     try:
         manifest_url = f"{MANIFEST_URL}?t={int(time.time())}"
         req = urllib.request.Request(manifest_url, headers={"User-Agent": f"AntigravityZhAssistant/{VERSION}"})
         with urllib.request.urlopen(req, timeout=4) as resp:
             remote_manifest = json.loads(resp.read().decode("utf-8"))
+        r_adapted = remote_manifest.get("adaptedAntigravityVersion", "")
+        if r_adapted:
+            adapted_ver = r_adapted
         local_version = ""
         if cached_manifest.is_file():
             try:
@@ -112,7 +165,7 @@ def load_translation_pack(bundled_pack: pathlib.Path, allow_update: bool) -> dic
             pack_data = parsed_pack
     except Exception:
         pass
-    return pack_data
+    return pack_data, adapted_ver
 
 
 def build_injection_script(js_path: pathlib.Path, pack: dict[str, str]) -> str:
@@ -292,13 +345,29 @@ def main() -> int:
         print(f"已还原 {restored} 个页面为原版英文。")
         return 0
 
-    js_path, pack_path = resolve_resource_paths()
-    pack = load_translation_pack(pack_path, allow_update=not args.no_update)
+    js_path, pack_path, manifest_path = resolve_resource_paths()
+    pack, adapted_ver = load_translation_pack(pack_path, manifest_path, allow_update=not args.no_update)
     script = build_injection_script(js_path, pack)
 
+    binary = find_antigravity_bin(args.bin)
+    installed_ver = detect_antigravity_version(binary)
+    if installed_ver and adapted_ver and _parse_ver(installed_ver) > _parse_ver(adapted_ver):
+        print(
+            f"提示：检测到本机 Antigravity {installed_ver} 超出当前已适配版本 ({adapted_ver})，部分新界面可能暂未汉化。",
+            file=sys.stderr,
+        )
+
     targets = discover_targets()
-    if not targets and not args.attach_only:
-        binary = find_antigravity_bin(args.bin)
+    if not targets:
+        if args.attach_only:
+            has_port_file = any(p.is_file() for p in _port_files())
+            msg = (
+                "检测到端口文件但本地调试接口无响应，请确认 Antigravity 以 --remote-debugging-port=0 启动。"
+                if has_port_file
+                else "未检测到调试端口文件（DevToolsActivePort），请通过本启动器打开 Antigravity。"
+            )
+            print(msg, file=sys.stderr)
+            return 1
         if not binary:
             print("未找到 Antigravity 可执行文件，请使用 --bin 或 ANTIGRAVITY_BIN 环境变量指定路径。", file=sys.stderr)
             return 1
@@ -316,6 +385,8 @@ def main() -> int:
             if targets:
                 break
             time.sleep(0.5)
+        if not targets:
+            print("启动超时：尚未发现可连接的 Antigravity 调试页面（若此前已打开无调试端口的实例，请先退出后再试）。", file=sys.stderr)
 
     injected = inject_all(script)
     if args.once:

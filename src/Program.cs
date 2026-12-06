@@ -6,6 +6,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
+using System.IO.Compression;
 using System.Media;
 using System.Net;
 using System.Net.Http;
@@ -24,8 +25,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Google Antigravity 离线界面汉化伴侣")]
 [assembly: AssemblyCompany("Local Companion")]
 [assembly: AssemblyProduct("Antigravity 中文助手")]
-[assembly: AssemblyVersion("0.6.46.0")]
-[assembly: AssemblyFileVersion("0.6.46.0")]
+[assembly: AssemblyVersion("0.6.47.0")]
+[assembly: AssemblyFileVersion("0.6.47.0")]
 
 namespace AntigravityZhAssistant
 {
@@ -83,6 +84,9 @@ namespace AntigravityZhAssistant
         private const string AppName = "Antigravity 中文助手";
         private const string RunValueName = "AntigravityZhAssistant";
         private const string PackManifestUrl = "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/translation/manifest.json";
+        private const string LatestAppUrl = "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/updates/latest.json";
+        private const string DefaultWindowsZipUrl = "https://github.com/CX-ARTLab/antigravity-zh-assistant/releases/latest/download/AntigravityZhAssistant-windows.zip";
+        private const string DefaultReleaseUrl = "https://github.com/CX-ARTLab/antigravity-zh-assistant/releases/latest";
         private readonly bool startupMode;
         private Label statusLabel;
         private Label detailLabel;
@@ -90,6 +94,7 @@ namespace AntigravityZhAssistant
         private Button hideButton;
         private CheckBox startupCheckBox;
         private CheckBox seamlessCheckBox;
+        private CheckBox silentCheckBox;
         private CheckBox monitorCheckBox;
         private CheckBox adaptCheckBox;
         private CheckBox packUpdateCheckBox;
@@ -101,25 +106,36 @@ namespace AntigravityZhAssistant
         private CardPanel onboardingCard;
         private Label infoLabel;
         private LinkLabel updatePackLink;
+        private LinkLabel updateAppLink;
         private readonly NotifyIcon trayIcon;
         private readonly ToolStripMenuItem trayStartupItem;
         private readonly ToolStripMenuItem traySeamlessItem;
+        private readonly ToolStripMenuItem traySilentItem;
         private readonly System.Windows.Forms.Timer monitorTimer;
         private readonly HttpClient localHttp;
         private readonly HttpClient updateHttp;
         private readonly string translationScriptTemplate;
         private readonly Dictionary<string, string> bundledTranslations;
         private readonly string bundledPackVersion;
+        private readonly string bundledAdaptedVersion;
         private readonly EventWaitHandle activationEvent;
         private readonly Thread activationThread;
         private bool busy;
         private bool exiting;
         private bool initialized;
+        private bool startupFlowRan;
+        private bool allowVisible;
+        private bool suppressSilentEvent;
         private DateTime lastInjection = DateTime.MinValue;
         private float uiScale = 1F;
         private readonly HashSet<string> unknownStrings = new HashSet<string>(StringComparer.Ordinal);
         private string lastAntigravityVersion = "未检测";
         private DateTime lastPackWrite = DateTime.MinValue;
+        private DateTime lastCloudCheck = DateTime.MinValue;
+        private string availableAppVersion = string.Empty;
+        private string latestWindowsZipUrl = DefaultWindowsZipUrl;
+        private string latestReleaseUrl = DefaultReleaseUrl;
+        private bool updatingApp;
 
         private static string DataDirectory
         {
@@ -144,9 +160,12 @@ namespace AntigravityZhAssistant
         {
             this.startupMode = startupMode;
             this.activationEvent = activationEvent;
+            this.allowVisible = !(startupMode || GetSetting("SilentMode", false));
             translationScriptTemplate = LoadEmbeddedText("TranslatorJs");
             bundledTranslations = LoadEmbeddedTranslations();
             bundledPackVersion = LoadEmbeddedPackVersion();
+            bundledAdaptedVersion = LoadEmbeddedAdaptedVersion();
+            TryCleanupOldExecutable();
             Directory.CreateDirectory(DataDirectory);
             HttpClientHandler handler = new HttpClientHandler();
             handler.UseProxy = false;
@@ -154,7 +173,7 @@ namespace AntigravityZhAssistant
             localHttp.Timeout = TimeSpan.FromSeconds(4);
             updateHttp = new HttpClient();
             updateHttp.Timeout = TimeSpan.FromSeconds(8);
-            updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("AntigravityZhAssistant/0.6.46");
+            updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("AntigravityZhAssistant/0.6.47");
 
             Text = AppName;
             StartPosition = FormStartPosition.CenterScreen;
@@ -354,6 +373,11 @@ namespace AntigravityZhAssistant
             traySeamlessItem.Checked = seamlessCheckBox.Checked;
             traySeamlessItem.CheckedChanged += TraySeamlessChanged;
             trayMenu.Items.Add(traySeamlessItem);
+            traySilentItem = new ToolStripMenuItem("静默运行");
+            traySilentItem.CheckOnClick = true;
+            traySilentItem.Checked = silentCheckBox.Checked;
+            traySilentItem.CheckedChanged += TraySilentChanged;
+            trayMenu.Items.Add(traySilentItem);
             trayMenu.Items.Add(new ToolStripSeparator());
             ToolStripMenuItem exitItem = new ToolStripMenuItem("退出助手");
             exitItem.Click += delegate { ExitAssistant(); };
@@ -376,25 +400,50 @@ namespace AntigravityZhAssistant
             activationThread.Name = "AntigravityZhAssistant.Activation";
             activationThread.Start();
 
-            Shown += async delegate
-            {
-                initialized = true;
-                if (GetSetting("SeamlessLaunch", false))
-                {
-                    try { SetSeamlessLaunchShortcuts(true); } catch { }
-                }
-                if (packUpdateCheckBox.Checked) await TryUpdateTranslationPackAsync();
-                if (this.startupMode)
-                {
-                    HideToTray();
-                    await StartAndTranslateAsync(false, true);
-                }
-                else
-                {
-                    await StartAndTranslateAsync(true);
-                }
-            };
+            Shown += async delegate { await RunInitialStartupFlowAsync(); };
             FormClosing += MainFormClosing;
+            if (!allowVisible)
+            {
+                if (!IsHandleCreated) CreateHandle();
+                ShowInTaskbar = false;
+                BeginInvoke(new Action(async delegate { await RunInitialStartupFlowAsync(); }));
+            }
+        }
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (!allowVisible)
+            {
+                value = false;
+                if (!IsHandleCreated) CreateHandle();
+            }
+            base.SetVisibleCore(value);
+        }
+
+        private async Task RunInitialStartupFlowAsync()
+        {
+            if (startupFlowRan) return;
+            startupFlowRan = true;
+            initialized = true;
+            if (GetSetting("SeamlessLaunch", false))
+            {
+                try { SetSeamlessLaunchShortcuts(true); } catch { }
+            }
+            if (packUpdateCheckBox.Checked) await CheckCloudUpdatesIfNeededAsync(true);
+            if (this.startupMode)
+            {
+                HideToTray();
+                await StartAndTranslateAsync(false, true);
+            }
+            else if (GetSetting("SilentMode", false))
+            {
+                HideToTray();
+                await StartAndTranslateAsync(true, true);
+            }
+            else
+            {
+                await StartAndTranslateAsync(true);
+            }
         }
 
         private void RebuildInterface()
@@ -472,11 +521,14 @@ namespace AntigravityZhAssistant
 
             monitorCheckBox = new CheckBox();
             monitorCheckBox.Checked = true;
+            if (uiToolTip == null) uiToolTip = new ToolTip();
+
             adaptCheckBox = new SoftCheckBox();
             adaptCheckBox.Text = "自动更新";
             adaptCheckBox.Font = new Font("Microsoft YaHei UI", 12F * uiScale, FontStyle.Regular, GraphicsUnit.Pixel);
             adaptCheckBox.Checked = GetSetting("AutoAdapt", true) && GetSetting("AutoPack", true);
-            adaptCheckBox.SetBounds(U(32), U(123), U(82), U(24));
+            adaptCheckBox.SetBounds(U(66), U(112), U(92), U(24));
+            uiToolTip.SetToolTip(adaptCheckBox, "有新版助手或新翻译词条时自动更新。");
             onboardingCard.Controls.Add(adaptCheckBox);
 
             packUpdateCheckBox = new CheckBox();
@@ -487,17 +539,25 @@ namespace AntigravityZhAssistant
             startupCheckBox.Text = "开机启动";
             startupCheckBox.Font = new Font("Microsoft YaHei UI", 12F * uiScale, FontStyle.Regular, GraphicsUnit.Pixel);
             startupCheckBox.Checked = IsAutoStartEnabled();
-            startupCheckBox.SetBounds(U(131), U(123), U(82), U(24));
+            startupCheckBox.SetBounds(U(194), U(112), U(92), U(24));
+            uiToolTip.SetToolTip(startupCheckBox, "电脑开机时自动运行本助手。");
             onboardingCard.Controls.Add(startupCheckBox);
 
             seamlessCheckBox = new SoftCheckBox();
             seamlessCheckBox.Text = "无感启动";
             seamlessCheckBox.Font = new Font("Microsoft YaHei UI", 12F * uiScale, FontStyle.Regular, GraphicsUnit.Pixel);
             seamlessCheckBox.Checked = GetSetting("SeamlessLaunch", false);
-            seamlessCheckBox.SetBounds(U(230), U(123), U(82), U(24));
-            if (uiToolTip == null) uiToolTip = new ToolTip();
-            uiToolTip.SetToolTip(seamlessCheckBox, "托管桌面、开始菜单与任务栏快捷方式参数，直接点击官方图标启动即可自动汉化；关闭时自动还原。");
+            seamlessCheckBox.SetBounds(U(66), U(144), U(92), U(24));
+            uiToolTip.SetToolTip(seamlessCheckBox, "开启后，直接点 Antigravity 官方图标打开软件就能自动变成中文，不用每次先从本助手里启动。");
             onboardingCard.Controls.Add(seamlessCheckBox);
+
+            silentCheckBox = new SoftCheckBox();
+            silentCheckBox.Text = "静默运行";
+            silentCheckBox.Font = new Font("Microsoft YaHei UI", 12F * uiScale, FontStyle.Regular, GraphicsUnit.Pixel);
+            silentCheckBox.Checked = GetSetting("SilentMode", false);
+            silentCheckBox.SetBounds(U(194), U(144), U(92), U(24));
+            uiToolTip.SetToolTip(silentCheckBox, "开启后隐藏本窗口和下方任务栏图标，安静在后台运行；想改设置时再打开一次本程序即可。");
+            onboardingCard.Controls.Add(silentCheckBox);
 
             hideButton = new Button();
             hideButton.Visible = false;
@@ -506,6 +566,7 @@ namespace AntigravityZhAssistant
             packUpdateCheckBox.CheckedChanged += AutomationSettingChanged;
             startupCheckBox.CheckedChanged += StartupCheckBoxChanged;
             seamlessCheckBox.CheckedChanged += SeamlessCheckBoxChanged;
+            silentCheckBox.CheckedChanged += SilentCheckBoxChanged;
 
             lastAntigravityVersion = GetAntigravityVersion();
             UpdateMetrics();
@@ -516,7 +577,7 @@ namespace AntigravityZhAssistant
         {
             onboardingCard = new CardPanel();
             CardPanel card = onboardingCard;
-            card.SetBounds(U(78), U(269), U(344), U(168));
+            card.SetBounds(U(78), U(260), U(344), U(192));
             card.BackColor = Color.FromArgb(236, 239, 242);
             card.BorderColor = Color.FromArgb(215, 217, 222);
             card.CornerRadius = U(12);
@@ -526,7 +587,7 @@ namespace AntigravityZhAssistant
                 FontStyle.Regular, Color.FromArgb(76, 79, 105));
             assistantVersion.Font = new Font("Microsoft YaHei UI", 14F * uiScale,
                 FontStyle.Bold, GraphicsUnit.Pixel);
-            assistantVersion.SetBounds(U(24), U(21), U(296), U(20));
+            assistantVersion.SetBounds(U(24), U(18), U(296), U(20));
             assistantVersion.TextAlign = ContentAlignment.MiddleCenter;
             card.Controls.Add(assistantVersion);
 
@@ -534,16 +595,17 @@ namespace AntigravityZhAssistant
             statusPill.Text = "尚未汉化";
             statusPill.Font = new Font("Microsoft YaHei UI", 15F * uiScale,
                 FontStyle.Bold, GraphicsUnit.Pixel);
-            statusPill.SetBounds(U(28), U(62), U(272), U(40));
+            statusPill.SetBounds(U(36), U(54), U(272), U(40));
             statusPill.Click += async delegate { await ToggleLocalizationAsync(); };
             startButton = statusPill;
             card.Controls.Add(statusPill);
 
             infoLabel = FixedPixelLabel(BuildInfoText(), 12F, FontStyle.Regular, Color.FromArgb(103, 107, 129));
-            infoLabel.Font = new Font("Segoe UI", 12F * uiScale, FontStyle.Regular, GraphicsUnit.Pixel);
-            infoLabel.SetBounds(U(114), U(454), U(272), U(24));
+            infoLabel.Font = new Font("Microsoft YaHei UI", 12F * uiScale, FontStyle.Regular, GraphicsUnit.Pixel);
+            infoLabel.SetBounds(U(32), U(464), U(436), U(22));
             infoLabel.TextAlign = ContentAlignment.MiddleCenter;
             Controls.Add(infoLabel);
+            UpdateInfoLabelAppearance();
 
             updatePackLink = new LinkLabel();
             updatePackLink.Text = "更新词典";
@@ -554,13 +616,48 @@ namespace AntigravityZhAssistant
             updatePackLink.LinkBehavior = LinkBehavior.HoverUnderline;
             updatePackLink.BackColor = Color.Transparent;
             updatePackLink.TextAlign = ContentAlignment.MiddleCenter;
-            updatePackLink.SetBounds(U(170), U(482), U(160), U(22));
+            updatePackLink.SetBounds(U(170), U(488), U(160), U(20));
             updatePackLink.Click += async delegate { await ManualUpdateTranslationPackAsync(); };
             Controls.Add(updatePackLink);
+
+            updateAppLink = new LinkLabel();
+            updateAppLink.Text = string.IsNullOrEmpty(availableAppVersion) ? string.Empty : "发现新版 v" + availableAppVersion + "，点击一键升级";
+            updateAppLink.Visible = !string.IsNullOrEmpty(availableAppVersion);
+            updateAppLink.Font = new Font("Microsoft YaHei UI", 12F * uiScale, FontStyle.Bold, GraphicsUnit.Pixel);
+            updateAppLink.LinkColor = Color.FromArgb(204, 88, 0);
+            updateAppLink.ActiveLinkColor = Color.FromArgb(170, 68, 0);
+            updateAppLink.VisitedLinkColor = Color.FromArgb(204, 88, 0);
+            updateAppLink.LinkBehavior = LinkBehavior.HoverUnderline;
+            updateAppLink.BackColor = Color.Transparent;
+            updateAppLink.TextAlign = ContentAlignment.MiddleCenter;
+            updateAppLink.SetBounds(U(90), U(510), U(320), U(20));
+            updateAppLink.Click += async delegate { await PerformWindowsSelfUpdateAsync(); };
+            Controls.Add(updateAppLink);
+        }
+
+        private bool IsAntigravityNewerThanAdapted()
+        {
+            string adapted = GetEffectiveAdaptedVersion();
+            if (string.IsNullOrEmpty(adapted) || string.IsNullOrEmpty(lastAntigravityVersion)) return false;
+            if (!char.IsDigit(lastAntigravityVersion[0])) return false;
+            return ComparePackVersions(lastAntigravityVersion, adapted) > 0;
+        }
+
+        private void UpdateInfoLabelAppearance()
+        {
+            if (infoLabel == null) return;
+            infoLabel.Text = BuildInfoText();
+            infoLabel.ForeColor = IsAntigravityNewerThanAdapted()
+                ? Color.FromArgb(196, 108, 0)
+                : Color.FromArgb(103, 107, 129);
         }
 
         private string BuildInfoText()
         {
+            if (IsAntigravityNewerThanAdapted())
+            {
+                return "Antigravity " + lastAntigravityVersion + "（超出已适配 " + GetEffectiveAdaptedVersion() + "） · 待适配 " + unknownStrings.Count;
+            }
             return "Antigravity " + lastAntigravityVersion + "  ·  待适配 " + unknownStrings.Count;
         }
 
@@ -577,7 +674,7 @@ namespace AntigravityZhAssistant
             using (SolidBrush titleButtons = new SolidBrush(Color.FromArgb(228, 230, 234)))
                 e.Graphics.FillRectangle(titleButtons, 364, 0, 136, 32);
 
-            using (GraphicsPath shadow = CreateRoundedPath(new Rectangle(78, 271, 344, 168), 12))
+            using (GraphicsPath shadow = CreateRoundedPath(new Rectangle(78, 262, 344, 192), 12))
             using (SolidBrush shadowBrush = new SolidBrush(Color.FromArgb(22, 0, 0, 0)))
                 e.Graphics.FillPath(shadowBrush, shadow);
 
@@ -1007,7 +1104,12 @@ namespace AntigravityZhAssistant
 
         private async Task MonitorTickAsync()
         {
-            if (busy || !monitorCheckBox.Checked || !IsAntigravityRunning()) return;
+            if (busy || updatingApp) return;
+            if (packUpdateCheckBox.Checked && (DateTime.UtcNow - lastCloudCheck).TotalMinutes >= 30)
+            {
+                await CheckCloudUpdatesIfNeededAsync(false);
+            }
+            if (!monitorCheckBox.Checked || !IsAntigravityRunning()) return;
             string currentVersion = GetAntigravityVersion();
             DateTime packWrite = File.Exists(PackPath) ? File.GetLastWriteTimeUtc(PackPath) : DateTime.MinValue;
             bool versionChanged = !string.Equals(currentVersion, lastAntigravityVersion, StringComparison.OrdinalIgnoreCase);
@@ -1069,8 +1171,6 @@ namespace AntigravityZhAssistant
             startButton.Enabled = false;
             try
             {
-                string portFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                    "Antigravity", "DevToolsActivePort");
                 if (!IsAntigravityRunning())
                 {
                     if (!launchIfNeeded)
@@ -1081,7 +1181,7 @@ namespace AntigravityZhAssistant
                     string exe = FindAntigravityExecutable();
                     if (exe == null)
                     {
-                        SetStatus("未找到 Antigravity", "请先安装 Google Antigravity。", Color.Firebrick);
+                        SetStatus("未找到 Antigravity", "未找到 Antigravity 安装路径，请先安装官方客户端。", Color.Firebrick);
                         Show();
                         return;
                     }
@@ -1092,7 +1192,7 @@ namespace AntigravityZhAssistant
                     startInfo.UseShellExecute = true;
                     Process.Start(startInfo);
                 }
-                else if (!File.Exists(portFile))
+                else if (!await HasReachableDebugPortAsync())
                 {
                     if (!launchIfNeeded)
                     {
@@ -1180,21 +1280,97 @@ namespace AntigravityZhAssistant
             return await ExecuteInAntigravityAsync(BuildTranslationScript(), true, true);
         }
 
+        private static string[] GetPortFileCandidates()
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return new string[]
+            {
+                Path.Combine(appData, "Antigravity", "DevToolsActivePort"),
+                Path.Combine(localAppData, "Antigravity", "DevToolsActivePort"),
+                Path.Combine(userProfile, ".config", "Antigravity", "DevToolsActivePort")
+            };
+        }
+
+        private static List<int> ReadCandidateDebugPorts()
+        {
+            List<int> ports = new List<int>();
+            foreach (string candidate in GetPortFileCandidates())
+            {
+                if (!File.Exists(candidate)) continue;
+                try
+                {
+                    string[] lines = File.ReadAllLines(candidate);
+                    int port;
+                    if (lines.Length > 0 && int.TryParse(lines[0].Trim(), out port) && port >= 1 && port <= 65535 && !ports.Contains(port))
+                    {
+                        ports.Add(port);
+                    }
+                }
+                catch { }
+            }
+            return ports;
+        }
+
+        private async Task<bool> HasReachableDebugPortAsync()
+        {
+            List<int> ports = ReadCandidateDebugPorts();
+            if (ports.Count == 0) return false;
+            string[] hosts = new string[] { "127.0.0.1", "[::1]" };
+            foreach (int port in ports)
+            {
+                foreach (string host in hosts)
+                {
+                    try
+                    {
+                        using (CancellationTokenSource cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(1500)))
+                        {
+                            HttpResponseMessage resp = await localHttp.GetAsync("http://" + host + ":" + port + "/json/list", cts.Token);
+                            if (resp.IsSuccessStatusCode) return true;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            return false;
+        }
+
         private async Task<int> ExecuteInAntigravityAsync(string script, bool persistOnNewDocument, bool collectUnknown)
         {
-            string portFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-                "Antigravity", "DevToolsActivePort");
-            if (!File.Exists(portFile)) return 0;
-            string[] lines = File.ReadAllLines(portFile);
-            int port;
-            if (lines.Length == 0 || !int.TryParse(lines[0].Trim(), out port)) return 0;
+            List<int> ports = ReadCandidateDebugPorts();
+            if (ports.Count == 0) return 0;
 
-            string json = await localHttp.GetStringAsync("http://127.0.0.1:" + port + "/json/list");
             JavaScriptSerializer serializer = new JavaScriptSerializer();
-            object parsed = serializer.DeserializeObject(json);
-            object[] targets = parsed as object[];
+            object[] targets = null;
+            bool anyPortResponded = false;
+            string[] hosts = new string[] { "127.0.0.1", "[::1]" };
+            foreach (int port in ports)
+            {
+                foreach (string host in hosts)
+                {
+                    try
+                    {
+                        string json = await localHttp.GetStringAsync("http://" + host + ":" + port + "/json/list");
+                        anyPortResponded = true;
+                        object[] candidateTargets = serializer.DeserializeObject(json) as object[];
+                        if (candidateTargets != null && candidateTargets.Length > 0)
+                        {
+                            targets = candidateTargets;
+                            break;
+                        }
+                    }
+                    catch { }
+                }
+                if (targets != null) break;
+            }
+
+            if (!anyPortResponded)
+                throw new InvalidOperationException("本地调试端口无响应（可能是陈旧端口文件）。");
             if (targets == null) return 0;
+
             int injected = 0;
+            bool sawMatchingPage = false;
             foreach (object item in targets)
             {
                 IDictionary target = item as IDictionary;
@@ -1205,14 +1381,18 @@ namespace AntigravityZhAssistant
                 if (!string.Equals(type, "page", StringComparison.OrdinalIgnoreCase)) continue;
                 if (string.IsNullOrEmpty(ws) || string.IsNullOrEmpty(url)) continue;
                 if (url.IndexOf("127.0.0.1", StringComparison.OrdinalIgnoreCase) < 0 &&
-                    url.IndexOf("localhost", StringComparison.OrdinalIgnoreCase) < 0) continue;
-                await InjectTargetAsync(ws, serializer, script, persistOnNewDocument, collectUnknown);
-                injected++;
+                    url.IndexOf("localhost", StringComparison.OrdinalIgnoreCase) < 0 &&
+                    url.IndexOf("[::1]", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                sawMatchingPage = true;
+                if (await InjectTargetAsync(ws, serializer, script, persistOnNewDocument, collectUnknown))
+                    injected++;
             }
+            if (sawMatchingPage && injected == 0)
+                throw new InvalidOperationException("调试连接已建立，但汉化脚本执行未返回确认成功。");
             return injected;
         }
 
-        private async Task InjectTargetAsync(string webSocketUrl, JavaScriptSerializer serializer, string script,
+        private async Task<bool> InjectTargetAsync(string webSocketUrl, JavaScriptSerializer serializer, string script,
             bool persistOnNewDocument, bool collectUnknown)
         {
             using (ClientWebSocket socket = new ClientWebSocket())
@@ -1240,9 +1420,10 @@ namespace AntigravityZhAssistant
                 evaluateParams["returnByValue"] = true;
                 evaluateParams["awaitPromise"] = false;
                 await SendCommandAsync(socket, serializer, commandId, "Runtime.evaluate", evaluateParams, timeout.Token);
-                await WaitForResponseAsync(socket, commandId++, timeout.Token);
+                IDictionary evalResponse = await WaitForResponseAsync(socket, commandId++, timeout.Token);
+                bool verified = IsValidEvalResponse(evalResponse, persistOnNewDocument);
 
-                if (collectUnknown)
+                if (verified && collectUnknown)
                 {
                     Hashtable scanParams = new Hashtable();
                     scanParams["expression"] = "window.__antigravityZhAssistant && window.__antigravityZhAssistant.collectUnknown ? window.__antigravityZhAssistant.collectUnknown() : []";
@@ -1253,7 +1434,22 @@ namespace AntigravityZhAssistant
                 }
                 try { await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", CancellationToken.None); }
                 catch { }
+                return verified;
             }
+        }
+
+        private static bool IsValidEvalResponse(IDictionary response, bool requireActiveLocalization)
+        {
+            if (response == null || response.Contains("error") || !response.Contains("result")) return false;
+            IDictionary outer = response["result"] as IDictionary;
+            if (outer == null || outer.Contains("exceptionDetails") || !outer.Contains("result")) return false;
+            IDictionary inner = outer["result"] as IDictionary;
+            if (inner == null || !inner.Contains("value")) return false;
+            IDictionary val = inner["value"] as IDictionary;
+            if (val == null || !val.Contains("ok")) return false;
+            if (requireActiveLocalization && val.Contains("disabled")) return false;
+            try { return Convert.ToBoolean(val["ok"]); }
+            catch { return false; }
         }
 
         private static async Task SendCommandAsync(ClientWebSocket socket, JavaScriptSerializer serializer,
@@ -1408,6 +1604,134 @@ namespace AntigravityZhAssistant
             return url + (url.Contains("?") ? "&" : "?") + "t=" + DateTime.UtcNow.Ticks;
         }
 
+        private static void TryCleanupOldExecutable()
+        {
+            try
+            {
+                string oldPath = Application.ExecutablePath + ".old";
+                if (File.Exists(oldPath)) File.Delete(oldPath);
+            }
+            catch { }
+        }
+
+        private async Task CheckCloudUpdatesIfNeededAsync(bool force)
+        {
+            if (!force && (DateTime.UtcNow - lastCloudCheck).TotalMinutes < 30) return;
+            lastCloudCheck = DateTime.UtcNow;
+            await TryUpdateTranslationPackAsync();
+            await TryCheckAppUpdateAsync();
+        }
+
+        private async Task TryCheckAppUpdateAsync()
+        {
+            try
+            {
+                string latestJson = await updateHttp.GetStringAsync(WithCacheBust(LatestAppUrl));
+                JavaScriptSerializer serializer = new JavaScriptSerializer();
+                IDictionary latest = serializer.DeserializeObject(latestJson) as IDictionary;
+                if (latest == null) return;
+                string remoteVer = ReadString(latest, "version");
+                string winZip = ReadString(latest, "downloadUrl");
+                string relUrl = ReadString(latest, "releaseUrl");
+                if (!string.IsNullOrWhiteSpace(winZip)) latestWindowsZipUrl = winZip;
+                if (!string.IsNullOrWhiteSpace(relUrl)) latestReleaseUrl = relUrl;
+                if (string.IsNullOrWhiteSpace(remoteVer)) return;
+
+                if (ComparePackVersions(remoteVer, AssistantVersionText) > 0)
+                {
+                    availableAppVersion = remoteVer;
+                    if (updateAppLink != null)
+                    {
+                        updateAppLink.Text = "发现新版 v" + remoteVer + "，点击一键升级";
+                        updateAppLink.Visible = true;
+                    }
+                    if (packUpdateCheckBox.Checked && !Visible)
+                    {
+                        await PerformWindowsSelfUpdateAsync();
+                    }
+                }
+                else
+                {
+                    availableAppVersion = string.Empty;
+                    if (updateAppLink != null) updateAppLink.Visible = false;
+                }
+            }
+            catch { }
+        }
+
+        private async Task PerformWindowsSelfUpdateAsync()
+        {
+            if (updatingApp) return;
+            updatingApp = true;
+            if (updateAppLink != null)
+            {
+                updateAppLink.Enabled = false;
+                updateAppLink.Text = "正在下载新版 v" + availableAppVersion + "...";
+            }
+            string tempDir = Path.Combine(Path.GetTempPath(), "antigravity-zh-update-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                string exePath = Application.ExecutablePath;
+                string exeDir = Path.GetDirectoryName(exePath);
+                Directory.CreateDirectory(tempDir);
+                string zipPath = Path.Combine(tempDir, "update.zip");
+                byte[] zipBytes = await updateHttp.GetByteArrayAsync(WithCacheBust(latestWindowsZipUrl));
+                File.WriteAllBytes(zipPath, zipBytes);
+
+                string newExePath = exePath + ".new";
+                using (ZipArchive archive = ZipFile.OpenRead(zipPath))
+                {
+                    ZipArchiveEntry exeEntry = null;
+                    foreach (ZipArchiveEntry entry in archive.Entries)
+                    {
+                        if (string.Equals(entry.Name, "AntigravityZhAssistant.exe", StringComparison.OrdinalIgnoreCase))
+                        {
+                            exeEntry = entry;
+                            break;
+                        }
+                    }
+                    if (exeEntry == null) throw new InvalidOperationException("更新包中未找到可执行文件。");
+                    if (File.Exists(newExePath)) File.Delete(newExePath);
+                    exeEntry.ExtractToFile(newExePath, true);
+                }
+
+                string oldExePath = exePath + ".old";
+                if (File.Exists(oldExePath)) File.Delete(oldExePath);
+                File.Move(exePath, oldExePath);
+                File.Move(newExePath, exePath);
+
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = exePath;
+                psi.WorkingDirectory = exeDir;
+                if (!Visible) psi.Arguments = "--startup";
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+                ExitAssistant();
+                return;
+            }
+            catch
+            {
+                try
+                {
+                    ProcessStartInfo openRel = new ProcessStartInfo(latestReleaseUrl);
+                    openRel.UseShellExecute = true;
+                    Process.Start(openRel);
+                }
+                catch { }
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+                updatingApp = false;
+                if (updateAppLink != null && !IsDisposed)
+                {
+                    updateAppLink.Enabled = true;
+                    if (!string.IsNullOrEmpty(availableAppVersion))
+                        updateAppLink.Text = "发现新版 v" + availableAppVersion + "，点击一键升级";
+                }
+            }
+        }
+
         private async Task TryUpdateTranslationPackAsync()
         {
             try
@@ -1416,6 +1740,12 @@ namespace AntigravityZhAssistant
                 JavaScriptSerializer serializer = new JavaScriptSerializer();
                 IDictionary manifest = serializer.DeserializeObject(manifestJson) as IDictionary;
                 if (manifest == null) return;
+                string adaptedVer = ReadString(manifest, "adaptedAntigravityVersion");
+                if (!string.IsNullOrWhiteSpace(adaptedVer))
+                {
+                    SetAdaptedVersion(adaptedVer);
+                    UpdateMetrics();
+                }
                 string remoteVersion = ReadString(manifest, "version");
                 string packUrl = ReadString(manifest, "packUrl");
                 if (string.IsNullOrWhiteSpace(remoteVersion) || string.IsNullOrWhiteSpace(packUrl)) return;
@@ -1448,9 +1778,10 @@ namespace AntigravityZhAssistant
         {
             if (updatePackLink == null || !updatePackLink.Enabled) return;
             updatePackLink.Enabled = false;
-            updatePackLink.Text = "正在检查词典...";
+            updatePackLink.Text = "正在检查更新...";
             try
             {
+                await TryCheckAppUpdateAsync();
                 string manifestJson = await updateHttp.GetStringAsync(WithCacheBust(PackManifestUrl));
                 JavaScriptSerializer serializer = new JavaScriptSerializer();
                 IDictionary manifest = serializer.DeserializeObject(manifestJson) as IDictionary;
@@ -1458,6 +1789,12 @@ namespace AntigravityZhAssistant
                 {
                     MessageBox.Show("无法解析云端词典清单，请稍后重试。", AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
+                }
+                string adaptedVer = ReadString(manifest, "adaptedAntigravityVersion");
+                if (!string.IsNullOrWhiteSpace(adaptedVer))
+                {
+                    SetAdaptedVersion(adaptedVer);
+                    UpdateMetrics();
                 }
                 string minApp = ReadString(manifest, "minimumAssistantVersion");
                 if (!string.IsNullOrWhiteSpace(minApp) && ComparePackVersions(AssistantVersionText, minApp) < 0)
@@ -1562,6 +1899,36 @@ namespace AntigravityZhAssistant
             catch { }
         }
 
+        private static string GetAdaptedVersion()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey("Software\\AntigravityZhAssistant"))
+                {
+                    return key == null ? string.Empty : Convert.ToString(key.GetValue("AdaptedAntigravityVersion", string.Empty));
+                }
+            }
+            catch { return string.Empty; }
+        }
+
+        private static void SetAdaptedVersion(string version)
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey("Software\\AntigravityZhAssistant"))
+                    key.SetValue("AdaptedAntigravityVersion", version, RegistryValueKind.String);
+            }
+            catch { }
+        }
+
+        private string GetEffectiveAdaptedVersion()
+        {
+            string cached = GetAdaptedVersion();
+            if (!string.IsNullOrEmpty(cached) && (string.IsNullOrEmpty(bundledAdaptedVersion) || ComparePackVersions(cached, bundledAdaptedVersion) > 0))
+                return cached;
+            return bundledAdaptedVersion;
+        }
+
         private static int ComparePackVersions(string left, string right)
         {
             Version leftVersion;
@@ -1599,7 +1966,7 @@ namespace AntigravityZhAssistant
             versionLabel.Text = lastAntigravityVersion;
             unknownLabel.Text = unknownStrings.Count.ToString();
             scanLabel.Text = DateTime.Now.ToString("HH:mm:ss");
-            if (infoLabel != null) infoLabel.Text = BuildInfoText();
+            UpdateInfoLabelAppearance();
         }
 
         private static string GetAntigravityVersion()
@@ -1823,6 +2190,51 @@ namespace AntigravityZhAssistant
             seamlessCheckBox.Checked = traySeamlessItem.Checked;
         }
 
+        private void SilentCheckBoxChanged(object sender, EventArgs e)
+        {
+            if (!initialized || suppressSilentEvent) return;
+            bool enabled = silentCheckBox.Checked;
+            if (enabled && Visible)
+            {
+                DialogResult confirm = MessageBox.Show(
+                    "开启后将隐藏主窗口，并不再显示在下方任务栏中；平时在后台安静守护，不会打扰您。\n\n如需调整任何参数，只需重新运行本程序（或点击右下角托盘图标），即可随时调出窗口。",
+                    "已开启静默运行",
+                    MessageBoxButtons.OKCancel,
+                    MessageBoxIcon.Information);
+                if (confirm != DialogResult.OK)
+                {
+                    suppressSilentEvent = true;
+                    silentCheckBox.Checked = false;
+                    suppressSilentEvent = false;
+                    return;
+                }
+            }
+            SetSetting("SilentMode", enabled);
+            if (traySilentItem != null)
+            {
+                traySilentItem.CheckedChanged -= TraySilentChanged;
+                traySilentItem.Checked = enabled;
+                traySilentItem.CheckedChanged += TraySilentChanged;
+            }
+            if (enabled)
+            {
+                HideToTray();
+            }
+        }
+
+        private void TraySilentChanged(object sender, EventArgs e)
+        {
+            if (!initialized || suppressSilentEvent) return;
+            suppressSilentEvent = true;
+            silentCheckBox.Checked = traySilentItem.Checked;
+            suppressSilentEvent = false;
+            SetSetting("SilentMode", traySilentItem.Checked);
+            if (traySilentItem.Checked)
+            {
+                HideToTray();
+            }
+        }
+
         private static List<string> GetAntigravityShortcutDirectories()
         {
             string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
@@ -2013,6 +2425,13 @@ namespace AntigravityZhAssistant
             return manifest == null ? string.Empty : ReadString(manifest, "version") ?? string.Empty;
         }
 
+        private static string LoadEmbeddedAdaptedVersion()
+        {
+            JavaScriptSerializer serializer = new JavaScriptSerializer();
+            IDictionary manifest = serializer.DeserializeObject(LoadEmbeddedText("BundledTranslationManifest")) as IDictionary;
+            return manifest == null ? string.Empty : ReadString(manifest, "adaptedAntigravityVersion") ?? string.Empty;
+        }
+
         private static Image LoadEmbeddedImage(string resourceName)
         {
             using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
@@ -2038,6 +2457,7 @@ namespace AntigravityZhAssistant
 
         private void ShowFromTray()
         {
+            allowVisible = true;
             ShowInTaskbar = true;
             Show();
             WindowState = FormWindowState.Normal;

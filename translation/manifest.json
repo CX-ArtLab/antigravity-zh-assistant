@@ -1,7 +1,7 @@
 {
-  "version": "2026.12.06.6",
+  "version": "2026.12.07.1",
   "adaptedAntigravityVersion": "2.38.0",
-  "requiresAppUpdate": true,
+  "requiresAppUpdate": false,
   "packUrl": "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/translation/translation-pack.json",
   "minimumAssistantVersion": "0.6.7"
 }

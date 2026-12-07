@@ -13,6 +13,7 @@ using System.Net.Http;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -25,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Google Antigravity 离线界面汉化伴侣")]
 [assembly: AssemblyCompany("Local Companion")]
 [assembly: AssemblyProduct("Antigravity 中文助手")]
-[assembly: AssemblyVersion("0.6.48.0")]
-[assembly: AssemblyFileVersion("0.6.48.0")]
+[assembly: AssemblyVersion("0.6.49.0")]
+[assembly: AssemblyFileVersion("0.6.49.0")]
 
 namespace AntigravityZhAssistant
 {
@@ -173,7 +174,7 @@ namespace AntigravityZhAssistant
             localHttp.Timeout = TimeSpan.FromSeconds(4);
             updateHttp = new HttpClient();
             updateHttp.Timeout = TimeSpan.FromSeconds(8);
-            updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("AntigravityZhAssistant/0.6.48");
+            updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("AntigravityZhAssistant/0.6.49");
 
             Text = AppName;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1388,7 +1389,7 @@ namespace AntigravityZhAssistant
                     injected++;
             }
             if (sawMatchingPage && injected == 0)
-                throw new InvalidOperationException("调试连接已建立，但汉化脚本执行未返回确认成功。");
+                throw new InvalidOperationException("已连接到页面，但未命中任何可汉化词条（官方界面可能已改版）。");
             return injected;
         }
 
@@ -1448,6 +1449,14 @@ namespace AntigravityZhAssistant
             IDictionary val = inner["value"] as IDictionary;
             if (val == null || !val.Contains("ok")) return false;
             if (requireActiveLocalization && val.Contains("disabled")) return false;
+            if (requireActiveLocalization && val.Contains("translatedCount"))
+            {
+                try
+                {
+                    if (Convert.ToInt32(val["translatedCount"]) <= 0) return false;
+                }
+                catch { return false; }
+            }
             try { return Convert.ToBoolean(val["ok"]); }
             catch { return false; }
         }
@@ -1676,6 +1685,7 @@ namespace AntigravityZhAssistant
                 Directory.CreateDirectory(tempDir);
                 string zipPath = Path.Combine(tempDir, "update.zip");
                 byte[] zipBytes = await updateHttp.GetByteArrayAsync(WithCacheBust(latestWindowsZipUrl));
+                await VerifyDownloadChecksumAsync(latestWindowsZipUrl, zipBytes);
                 File.WriteAllBytes(zipPath, zipBytes);
 
                 string newExePath = exePath + ".new";
@@ -1698,7 +1708,19 @@ namespace AntigravityZhAssistant
                 string oldExePath = exePath + ".old";
                 if (File.Exists(oldExePath)) File.Delete(oldExePath);
                 File.Move(exePath, oldExePath);
-                File.Move(newExePath, exePath);
+                try
+                {
+                    File.Move(newExePath, exePath);
+                }
+                catch
+                {
+                    if (!File.Exists(exePath) && File.Exists(oldExePath))
+                    {
+                        try { File.Move(oldExePath, exePath); } catch { }
+                    }
+                    try { if (File.Exists(newExePath)) File.Delete(newExePath); } catch { }
+                    throw;
+                }
 
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = exePath;
@@ -1729,6 +1751,35 @@ namespace AntigravityZhAssistant
                     if (!string.IsNullOrEmpty(availableAppVersion))
                         updateAppLink.Text = "发现新版 v" + availableAppVersion + "，点击一键升级";
                 }
+            }
+        }
+
+        private async Task VerifyDownloadChecksumAsync(string downloadUrl, byte[] payload)
+        {
+            Uri zipUri = new Uri(downloadUrl);
+            string fileName = Path.GetFileName(zipUri.AbsolutePath);
+            string basePath = downloadUrl.Substring(0, downloadUrl.LastIndexOf('/') + 1);
+            string checksumsUrl = basePath + "checksums.sha256";
+            string manifestText = await updateHttp.GetStringAsync(WithCacheBust(checksumsUrl));
+            string expectedHash = null;
+            foreach (string rawLine in manifestText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string[] parts = rawLine.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) continue;
+                string entryName = parts[1].TrimStart('*');
+                if (string.Equals(entryName, fileName, StringComparison.OrdinalIgnoreCase) && parts[0].Length == 64)
+                {
+                    expectedHash = parts[0];
+                    break;
+                }
+            }
+            if (string.IsNullOrEmpty(expectedHash))
+                throw new InvalidOperationException("未找到安装包 SHA-256 校验码，已中止更新。");
+            using (SHA256 sha = SHA256.Create())
+            {
+                string actualHash = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", string.Empty).ToLowerInvariant();
+                if (!string.Equals(actualHash, expectedHash, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("安装包 SHA-256 校验失败，已中止更新。");
             }
         }
 

@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.6.48";
+  const VERSION = "0.6.49";
   const DISABLED_KEY = "__antigravityZhAssistantDisabled";
   const AUTO_ADAPT = __AUTO_ADAPT__;
   const extraDictionary = Object.freeze(__EXTRA_TRANSLATIONS__);
@@ -8,7 +8,10 @@
   if (previousAssistant) {
     if (previousAssistant.version === VERSION && previousAssistant.packSignature === PACK_SIGNATURE && localStorage.getItem(DISABLED_KEY) !== "1") {
       window.__antigravityZhAssistant.scan(document);
-      return { ok: true, version: window.__antigravityZhAssistant.version, reused: true };
+      const count = typeof window.__antigravityZhAssistant.getTranslatedCount === "function"
+        ? window.__antigravityZhAssistant.getTranslatedCount()
+        : 1;
+      return { ok: true, version: window.__antigravityZhAssistant.version, reused: true, translatedCount: count };
     }
     try { previousAssistant.observer.disconnect(); } catch (_) {}
   }
@@ -838,12 +841,14 @@
 
   const originalTextNodes = window.__agZhOrigTextMap || (window.__agZhOrigTextMap = new WeakMap());
   const originalAttributes = window.__agZhOrigAttrMap || (window.__agZhOrigAttrMap = new WeakMap());
+  let translatedHitCount = 0;
 
   function setTranslatedText(node, value) {
     const current = node.nodeValue;
     const rec = originalTextNodes.get(node);
     const orig = rec && rec.last === current ? rec.orig : current;
     originalTextNodes.set(node, { orig, last: value, sig: PACK_SIGNATURE });
+    translatedHitCount++;
     if (current !== value) node.nodeValue = value;
   }
 
@@ -856,6 +861,7 @@
     const rec = values.get(attribute);
     const orig = rec && rec.last === original ? rec.orig : original;
     values.set(attribute, { orig, last: translated, sig: PACK_SIGNATURE });
+    translatedHitCount++;
   }
 
   function translateSkillCard(nameNode, summary) {
@@ -2277,6 +2283,14 @@
     attributeFilter: translatedAttributes
   });
 
-  window.__antigravityZhAssistant = { version: VERSION, packSignature: PACK_SIGNATURE, scan, observer, collectUnknown, restore };
-  return { ok: true, version: VERSION, reused: false };
+  window.__antigravityZhAssistant = {
+    version: VERSION,
+    packSignature: PACK_SIGNATURE,
+    scan,
+    observer,
+    collectUnknown,
+    restore,
+    getTranslatedCount: () => translatedHitCount
+  };
+  return { ok: true, version: VERSION, reused: false, translatedCount: translatedHitCount };
 })();

@@ -18,7 +18,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "0.6.48"
+VERSION = "0.6.49"
 MANIFEST_URL = "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/translation/manifest.json"
 CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or (pathlib.Path.home() / ".cache")) / "antigravity-zh-assistant"
 
@@ -319,7 +319,7 @@ def inject_all(script: str) -> int:
         try:
             res = cdp_evaluate(ws_url, script)
             val = (res or {}).get("result", {}).get("result", {}).get("value")
-            if isinstance(val, dict) and val.get("ok"):
+            if isinstance(val, dict) and val.get("ok") and val.get("translatedCount", 1) > 0:
                 count += 1
         except Exception:
             continue

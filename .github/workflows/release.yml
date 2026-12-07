@@ -143,7 +143,8 @@ jobs:
               echo "[查看完整代码对比](https://github.com/${{ github.repository }}/compare/${PREV_TAG}...${TAG})"
             fi
           } > "$NOTES_FILE"
-          gh release create "$TAG" dist/*.zip dist/*.tar.gz --repo "${{ github.repository }}" --notes-file "$NOTES_FILE" --title "$TITLE"
+          (cd dist && sha256sum *.zip *.tar.gz > checksums.sha256)
+          gh release create "$TAG" dist/*.zip dist/*.tar.gz dist/checksums.sha256 --repo "${{ github.repository }}" --notes-file "$NOTES_FILE" --title "$TITLE"
           if [ -n "$OLD_SAME_TAGS" ]; then
             while IFS= read -r old_tag; do
               [ -n "$old_tag" ] && gh release delete "$old_tag" --repo "${{ github.repository }}" --cleanup-tag --yes || true

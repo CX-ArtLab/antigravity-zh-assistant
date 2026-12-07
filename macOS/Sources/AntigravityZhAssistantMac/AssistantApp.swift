@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 import Foundation
 import Darwin
+import CryptoKit
 
 private let appName = "Antigravity 中文助手"
-private let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.6.48"
+private let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.6.49"
 private let manifestURL = URL(string: "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/translation/manifest.json")!
 private let latestAppURL = URL(string: "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/updates/latest.json")!
 private let defaultMacZipURL = URL(string: "https://github.com/CX-ARTLab/antigravity-zh-assistant/releases/latest/download/AntigravityZhAssistant-macOS-apple-silicon.zip")!
@@ -33,6 +34,7 @@ private enum AssistantError: LocalizedError {
     case invalidResponse
     case notInstalled
     case restartRequired
+    case zeroTranslations
 
     var errorDescription: String? {
         switch self {
@@ -48,6 +50,8 @@ private enum AssistantError: LocalizedError {
             return "未找到 Antigravity 桌面应用，请确认已安装至「应用程序」。"
         case .restartRequired:
             return "检测到 Antigravity 已在运行但未开启调试接口。请保存工作退出后再点击「启动并汉化」（或开启「无感启动」）。"
+        case .zeroTranslations:
+            return "已连接到页面，但未命中任何可汉化词条（官方界面可能已改版）。"
         }
     }
 }
@@ -255,15 +259,18 @@ private final class AppModel: ObservableObject {
             }
             let script = try makeTranslationScript()
             var found = Set<String>()
+            var totalTranslated = 0
             try await visit(targets) { client in
                 _ = try await client.evaluate("localStorage.removeItem('__antigravityZhAssistantDisabled'); true")
                 guard let outcome = try await client.evaluate(script) as? [String: Any],
                       outcome["ok"] as? Bool == true,
                       outcome["disabled"] == nil else { throw AssistantError.invalidResponse }
+                totalTranslated += (outcome["translatedCount"] as? Int) ?? 1
                 if let values = try await client.evaluate("window.__antigravityZhAssistant?.collectUnknown?.() || []") as? [String] {
                     found.formUnion(values.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
                 }
             }
+            guard totalTranslated > 0 else { throw AssistantError.zeroTranslations }
             unknownStrings = found
             unknownCount = found.count
             antigravityVersion = detectAntigravityVersion()
@@ -528,6 +535,26 @@ private final class AppModel: ObservableObject {
             defer { try? FileManager.default.removeItem(at: tempDir) }
 
             let (zipData, _) = try await URLSession.shared.data(from: Self.cacheBustedURL(latestMacZipURL))
+            let checksumsURL = latestMacZipURL.deletingLastPathComponent().appendingPathComponent("checksums.sha256")
+            let (checksumsData, _) = try await URLSession.shared.data(from: Self.cacheBustedURL(checksumsURL))
+            let checksumsText = String(decoding: checksumsData, as: UTF8.self)
+            let expectedName = latestMacZipURL.lastPathComponent
+            let expectedHash = checksumsText
+                .split(whereSeparator: \.isNewline)
+                .compactMap { line -> String? in
+                    let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+                    guard parts.count >= 2 else { return nil }
+                    let entryName = String(parts[1]).trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+                    let hash = String(parts[0])
+                    guard entryName.caseInsensitiveCompare(expectedName) == .orderedSame, hash.count == 64 else { return nil }
+                    return hash.lowercased()
+                }
+                .first
+            let actualHash = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
+            guard let expected = expectedHash, actualHash == expected else {
+                detail = "安装包 SHA-256 校验失败，已中止自动更新。"
+                return
+            }
             let zipPath = tempDir.appendingPathComponent("update.zip")
             try zipData.write(to: zipPath, options: .atomic)
 

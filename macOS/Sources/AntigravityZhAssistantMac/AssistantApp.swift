@@ -159,6 +159,7 @@ private final class AppModel: ObservableObject {
     @Published var antigravityVersion = "未检测"
     @Published var adaptedAntigravityVersion = ""
     @Published var unknownCount = 0
+    @Published var translatedCount = 0
     @Published var availableAppVersion: String?
     @Published var isUpdatingApp = false
 
@@ -177,6 +178,7 @@ private final class AppModel: ObservableObject {
     private var lastCloudCheckAt: Date = .distantPast
     private var autoAttemptedUpdateVersion: String?
     private var latestMacZipURL: URL = defaultMacZipURL
+    private var latestMacSha256: String?
     private var latestReleaseURL: URL = defaultReleaseURL
 
     var isAntigravityNewerThanAdapted: Bool {
@@ -273,6 +275,7 @@ private final class AppModel: ObservableObject {
             guard totalTranslated > 0 else { throw AssistantError.zeroTranslations }
             unknownStrings = found
             unknownCount = found.count
+            translatedCount = totalTranslated
             antigravityVersion = detectAntigravityVersion()
             adaptedAntigravityVersion = Self.effectiveAdaptedAntigravityVersion()
             saveReport()
@@ -309,6 +312,7 @@ private final class AppModel: ObservableObject {
             }
             localizationPaused = true
             isLocalized = false
+            translatedCount = 0
             status = "启动并汉化"
             detail = "已恢复 Antigravity 官方英文界面。"
         } catch { detail = error.localizedDescription }
@@ -502,6 +506,11 @@ private final class AppModel: ObservableObject {
             if let macStr = info["macosDownloadUrl"] as? String, let macURL = URL(string: macStr) {
                 latestMacZipURL = macURL
             }
+            if let sha = info["macosSha256"] as? String, sha.count == 64 {
+                latestMacSha256 = sha.lowercased()
+            } else {
+                latestMacSha256 = nil
+            }
             guard Self.comparePackVersions(remoteVersion, appVersion) == .orderedDescending else {
                 availableAppVersion = nil
                 return
@@ -535,21 +544,24 @@ private final class AppModel: ObservableObject {
             defer { try? FileManager.default.removeItem(at: tempDir) }
 
             let (zipData, _) = try await URLSession.shared.data(from: Self.cacheBustedURL(latestMacZipURL))
-            let checksumsURL = latestMacZipURL.deletingLastPathComponent().appendingPathComponent("checksums.sha256")
-            let (checksumsData, _) = try await URLSession.shared.data(from: Self.cacheBustedURL(checksumsURL))
-            let checksumsText = String(decoding: checksumsData, as: UTF8.self)
-            let expectedName = latestMacZipURL.lastPathComponent
-            let expectedHash = checksumsText
-                .split(whereSeparator: \.isNewline)
-                .compactMap { line -> String? in
-                    let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-                    guard parts.count >= 2 else { return nil }
-                    let entryName = String(parts[1]).trimmingCharacters(in: CharacterSet(charactersIn: "*"))
-                    let hash = String(parts[0])
-                    guard entryName.caseInsensitiveCompare(expectedName) == .orderedSame, hash.count == 64 else { return nil }
-                    return hash.lowercased()
-                }
-                .first
+            var expectedHash = latestMacSha256
+            if expectedHash == nil {
+                let checksumsURL = latestMacZipURL.deletingLastPathComponent().appendingPathComponent("checksums.sha256")
+                let (checksumsData, _) = try await URLSession.shared.data(from: Self.cacheBustedURL(checksumsURL))
+                let checksumsText = String(decoding: checksumsData, as: UTF8.self)
+                let expectedName = latestMacZipURL.lastPathComponent
+                expectedHash = checksumsText
+                    .split(whereSeparator: \.isNewline)
+                    .compactMap { line -> String? in
+                        let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+                        guard parts.count >= 2 else { return nil }
+                        let entryName = String(parts[1]).trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+                        let hash = String(parts[0])
+                        guard entryName.caseInsensitiveCompare(expectedName) == .orderedSame, hash.count == 64 else { return nil }
+                        return hash.lowercased()
+                    }
+                    .first
+            }
             let actualHash = SHA256.hash(data: zipData).map { String(format: "%02x", $0) }.joined()
             guard let expected = expectedHash, actualHash == expected else {
                 detail = "安装包 SHA-256 校验失败，已中止自动更新。"
@@ -870,10 +882,11 @@ private struct ContentView: View {
     let onWindowReady: (NSWindow) -> Void
 
     private var infoLineText: String {
+        let hitPart = model.translatedCount > 0 ? "已汉化 \(model.translatedCount) 处 · " : ""
         if model.isAntigravityNewerThanAdapted {
-            return "Antigravity \(model.antigravityVersion)（超出已适配 \(model.adaptedAntigravityVersion)） · 待适配 \(model.unknownCount)"
+            return "Antigravity \(model.antigravityVersion)（超出已适配 \(model.adaptedAntigravityVersion)） · \(hitPart)待适配 \(model.unknownCount)"
         }
-        return "Antigravity \(model.antigravityVersion)  ·  待适配 \(model.unknownCount)"
+        return "Antigravity \(model.antigravityVersion)  ·  \(hitPart)待适配 \(model.unknownCount)"
     }
 
     var body: some View {

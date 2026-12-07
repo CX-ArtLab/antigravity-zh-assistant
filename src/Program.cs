@@ -135,7 +135,9 @@ namespace AntigravityZhAssistant
         private DateTime lastCloudCheck = DateTime.MinValue;
         private string availableAppVersion = string.Empty;
         private string latestWindowsZipUrl = DefaultWindowsZipUrl;
+        private string latestWindowsSha256 = string.Empty;
         private string latestReleaseUrl = DefaultReleaseUrl;
+        private int lastTranslatedCount;
         private bool updatingApp;
 
         private static string DataDirectory
@@ -655,11 +657,12 @@ namespace AntigravityZhAssistant
 
         private string BuildInfoText()
         {
+            string hitPart = lastTranslatedCount > 0 ? "已汉化 " + lastTranslatedCount + " 处 · " : string.Empty;
             if (IsAntigravityNewerThanAdapted())
             {
-                return "Antigravity " + lastAntigravityVersion + "（超出已适配 " + GetEffectiveAdaptedVersion() + "） · 待适配 " + unknownStrings.Count;
+                return "Antigravity " + lastAntigravityVersion + "（超出已适配 " + GetEffectiveAdaptedVersion() + "） · " + hitPart + "待适配 " + unknownStrings.Count;
             }
-            return "Antigravity " + lastAntigravityVersion + "  ·  待适配 " + unknownStrings.Count;
+            return "Antigravity " + lastAntigravityVersion + "  ·  " + hitPart + "待适配 " + unknownStrings.Count;
         }
 
         private void DrawOnboardingBackground(object sender, PaintEventArgs e)
@@ -1146,6 +1149,8 @@ namespace AntigravityZhAssistant
                 if (count > 0)
                 {
                     lastInjection = DateTime.MinValue;
+                    lastTranslatedCount = 0;
+                    UpdateMetrics();
                     SetStatus("尚未汉化", "Antigravity 界面已恢复英文。", Color.FromArgb(75, 88, 115));
                     PlayToggleSound(false);
                 }
@@ -1278,6 +1283,7 @@ namespace AntigravityZhAssistant
         private async Task<int> InjectIntoAntigravityAsync()
         {
             unknownStrings.Clear();
+            lastTranslatedCount = 0;
             return await ExecuteInAntigravityAsync(BuildTranslationScript(), true, true);
         }
 
@@ -1422,7 +1428,9 @@ namespace AntigravityZhAssistant
                 evaluateParams["awaitPromise"] = false;
                 await SendCommandAsync(socket, serializer, commandId, "Runtime.evaluate", evaluateParams, timeout.Token);
                 IDictionary evalResponse = await WaitForResponseAsync(socket, commandId++, timeout.Token);
-                bool verified = IsValidEvalResponse(evalResponse, persistOnNewDocument);
+                int hitCount = 0;
+                bool verified = IsValidEvalResponse(evalResponse, persistOnNewDocument, out hitCount);
+                if (verified && persistOnNewDocument) lastTranslatedCount += hitCount;
 
                 if (verified && collectUnknown)
                 {
@@ -1439,8 +1447,9 @@ namespace AntigravityZhAssistant
             }
         }
 
-        private static bool IsValidEvalResponse(IDictionary response, bool requireActiveLocalization)
+        private static bool IsValidEvalResponse(IDictionary response, bool requireActiveLocalization, out int translatedCount)
         {
+            translatedCount = 0;
             if (response == null || response.Contains("error") || !response.Contains("result")) return false;
             IDictionary outer = response["result"] as IDictionary;
             if (outer == null || outer.Contains("exceptionDetails") || !outer.Contains("result")) return false;
@@ -1449,13 +1458,11 @@ namespace AntigravityZhAssistant
             IDictionary val = inner["value"] as IDictionary;
             if (val == null || !val.Contains("ok")) return false;
             if (requireActiveLocalization && val.Contains("disabled")) return false;
-            if (requireActiveLocalization && val.Contains("translatedCount"))
+            if (val.Contains("translatedCount"))
             {
-                try
-                {
-                    if (Convert.ToInt32(val["translatedCount"]) <= 0) return false;
-                }
+                try { translatedCount = Convert.ToInt32(val["translatedCount"]); }
                 catch { return false; }
+                if (requireActiveLocalization && translatedCount <= 0) return false;
             }
             try { return Convert.ToBoolean(val["ok"]); }
             catch { return false; }
@@ -1641,8 +1648,10 @@ namespace AntigravityZhAssistant
                 if (latest == null) return;
                 string remoteVer = ReadString(latest, "version");
                 string winZip = ReadString(latest, "downloadUrl");
+                string winSha = ReadString(latest, "windowsSha256");
                 string relUrl = ReadString(latest, "releaseUrl");
                 if (!string.IsNullOrWhiteSpace(winZip)) latestWindowsZipUrl = winZip;
+                latestWindowsSha256 = !string.IsNullOrWhiteSpace(winSha) && winSha.Trim().Length == 64 ? winSha.Trim() : string.Empty;
                 if (!string.IsNullOrWhiteSpace(relUrl)) latestReleaseUrl = relUrl;
                 if (string.IsNullOrWhiteSpace(remoteVer)) return;
 
@@ -1756,21 +1765,24 @@ namespace AntigravityZhAssistant
 
         private async Task VerifyDownloadChecksumAsync(string downloadUrl, byte[] payload)
         {
-            Uri zipUri = new Uri(downloadUrl);
-            string fileName = Path.GetFileName(zipUri.AbsolutePath);
-            string basePath = downloadUrl.Substring(0, downloadUrl.LastIndexOf('/') + 1);
-            string checksumsUrl = basePath + "checksums.sha256";
-            string manifestText = await updateHttp.GetStringAsync(WithCacheBust(checksumsUrl));
-            string expectedHash = null;
-            foreach (string rawLine in manifestText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            string expectedHash = !string.IsNullOrEmpty(latestWindowsSha256) ? latestWindowsSha256 : null;
+            if (string.IsNullOrEmpty(expectedHash))
             {
-                string[] parts = rawLine.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length < 2) continue;
-                string entryName = parts[1].TrimStart('*');
-                if (string.Equals(entryName, fileName, StringComparison.OrdinalIgnoreCase) && parts[0].Length == 64)
+                Uri zipUri = new Uri(downloadUrl);
+                string fileName = Path.GetFileName(zipUri.AbsolutePath);
+                string basePath = downloadUrl.Substring(0, downloadUrl.LastIndexOf('/') + 1);
+                string checksumsUrl = basePath + "checksums.sha256";
+                string manifestText = await updateHttp.GetStringAsync(WithCacheBust(checksumsUrl));
+                foreach (string rawLine in manifestText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                 {
-                    expectedHash = parts[0];
-                    break;
+                    string[] parts = rawLine.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length < 2) continue;
+                    string entryName = parts[1].TrimStart('*');
+                    if (string.Equals(entryName, fileName, StringComparison.OrdinalIgnoreCase) && parts[0].Length == 64)
+                    {
+                        expectedHash = parts[0];
+                        break;
+                    }
                 }
             }
             if (string.IsNullOrEmpty(expectedHash))

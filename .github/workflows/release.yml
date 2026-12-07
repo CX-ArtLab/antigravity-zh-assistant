@@ -145,6 +145,20 @@ jobs:
           } > "$NOTES_FILE"
           (cd dist && sha256sum *.zip *.tar.gz > checksums.sha256)
           gh release create "$TAG" dist/*.zip dist/*.tar.gz dist/checksums.sha256 --repo "${{ github.repository }}" --notes-file "$NOTES_FILE" --title "$TITLE"
+          WIN_SHA="$(awk '$2 ~ /AntigravityZhAssistant-windows\.zip$/ {print $1; exit}' dist/checksums.sha256)"
+          MAC_SHA="$(awk '$2 ~ /AntigravityZhAssistant-macOS-apple-silicon\.zip$/ {print $1; exit}' dist/checksums.sha256)"
+          if [ -n "$WIN_SHA" ] && [ -n "$MAC_SHA" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git fetch origin main || true
+            git checkout -B main origin/main || true
+            python3 -c 'import json,pathlib,sys; p=pathlib.Path("updates/latest.json"); d=json.loads(p.read_text(encoding="utf-8")); d["windowsSha256"]=sys.argv[1]; d["macosSha256"]=sys.argv[2]; p.write_text(json.dumps(d,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")' "$WIN_SHA" "$MAC_SHA"
+            if ! git diff --quiet updates/latest.json; then
+              git add updates/latest.json
+              git commit -m "发布 ${TAG}：自动写入安装包 SHA-256 校验码 [skip ci]" || true
+              git push origin main || true
+            fi
+          fi
           if [ -n "$OLD_SAME_TAGS" ]; then
             while IFS= read -r old_tag; do
               [ -n "$old_tag" ] && gh release delete "$old_tag" --repo "${{ github.repository }}" --cleanup-tag --yes || true

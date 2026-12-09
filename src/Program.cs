@@ -26,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Google Antigravity 离线界面汉化伴侣")]
 [assembly: AssemblyCompany("Local Companion")]
 [assembly: AssemblyProduct("Antigravity 中文助手")]
-[assembly: AssemblyVersion("0.6.50.0")]
-[assembly: AssemblyFileVersion("0.6.50.0")]
+[assembly: AssemblyVersion("0.6.51.0")]
+[assembly: AssemblyFileVersion("0.6.51.0")]
 
 namespace AntigravityZhAssistant
 {
@@ -38,6 +38,9 @@ namespace AntigravityZhAssistant
 
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr window, int command);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr window);
 
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr window);
@@ -55,7 +58,7 @@ namespace AntigravityZhAssistant
                 {
                     activationEvent.Set();
                     IntPtr existing = FindWindow(null, "Antigravity 中文助手");
-                    if (existing != IntPtr.Zero)
+                    if (existing != IntPtr.Zero && IsWindowVisible(existing))
                     {
                         ShowWindow(existing, 9);
                         SetForegroundWindow(existing);
@@ -120,7 +123,7 @@ namespace AntigravityZhAssistant
         private readonly string bundledPackVersion;
         private readonly string bundledAdaptedVersion;
         private readonly EventWaitHandle activationEvent;
-        private readonly Thread activationThread;
+        private readonly System.Windows.Forms.Timer activationTimer;
         private bool busy;
         private bool exiting;
         private bool initialized;
@@ -176,7 +179,7 @@ namespace AntigravityZhAssistant
             localHttp.Timeout = TimeSpan.FromSeconds(4);
             updateHttp = new HttpClient();
             updateHttp.Timeout = TimeSpan.FromSeconds(8);
-            updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("AntigravityZhAssistant/0.6.50");
+            updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("AntigravityZhAssistant/0.6.51");
 
             Text = AppName;
             StartPosition = FormStartPosition.CenterScreen;
@@ -398,17 +401,17 @@ namespace AntigravityZhAssistant
             monitorTimer.Tick += async delegate { await MonitorTickAsync(); };
             monitorTimer.Start();
 
-            activationThread = new Thread(ActivationLoop);
-            activationThread.IsBackground = true;
-            activationThread.Name = "AntigravityZhAssistant.Activation";
-            activationThread.Start();
+            activationTimer = new System.Windows.Forms.Timer();
+            activationTimer.Interval = 250;
+            activationTimer.Tick += delegate { if (!exiting && activationEvent.WaitOne(0)) HandleExternalActivation(); };
+            activationTimer.Start();
 
             Shown += async delegate { await RunInitialStartupFlowAsync(); };
             FormClosing += MainFormClosing;
             if (!allowVisible)
             {
-                if (!IsHandleCreated) CreateHandle();
                 ShowInTaskbar = false;
+                if (!IsHandleCreated) CreateHandle();
                 BeginInvoke(new Action(async delegate { await RunInitialStartupFlowAsync(); }));
             }
         }
@@ -433,12 +436,12 @@ namespace AntigravityZhAssistant
                 try { SetSeamlessLaunchShortcuts(true); } catch { }
             }
             if (packUpdateCheckBox.Checked) await CheckCloudUpdatesIfNeededAsync(true);
-            if (this.startupMode)
+            if (!allowVisible && this.startupMode)
             {
                 HideToTray();
                 await StartAndTranslateAsync(false, true);
             }
-            else if (GetSetting("SilentMode", false))
+            else if (!allowVisible && GetSetting("SilentMode", false))
             {
                 HideToTray();
                 await StartAndTranslateAsync(true, true);
@@ -1089,17 +1092,6 @@ namespace AntigravityZhAssistant
             return bar;
         }
 
-        private void ActivationLoop()
-        {
-            while (!exiting)
-            {
-                activationEvent.WaitOne();
-                if (exiting || IsDisposed) return;
-                try { BeginInvoke(new Action(HandleExternalActivation)); }
-                catch { return; }
-            }
-        }
-
         private async void HandleExternalActivation()
         {
             ShowFromTray();
@@ -1256,10 +1248,10 @@ namespace AntigravityZhAssistant
                                 : "已自动处理常见新增词条；另发现 " + unknownStrings.Count + " 条待适配系统文字。";
                             SetStatus("汉化已生效", detail, Color.FromArgb(38, 125, 66));
                             if (playSound) PlayToggleSound(true);
-                            if (hideAfter)
+                            if (hideAfter && !allowVisible)
                             {
                                 await Task.Delay(700);
-                                HideToTray();
+                                if (!allowVisible) HideToTray();
                             }
                             return;
                         }
@@ -2524,6 +2516,7 @@ namespace AntigravityZhAssistant
         {
             allowVisible = true;
             ShowInTaskbar = true;
+            Visible = true;
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
@@ -2553,6 +2546,7 @@ namespace AntigravityZhAssistant
             {
                 if (uiToolTip != null) uiToolTip.Dispose();
                 monitorTimer.Dispose();
+                activationTimer.Dispose();
                 trayIcon.Dispose();
                 localHttp.Dispose();
                 updateHttp.Dispose();

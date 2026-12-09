@@ -18,7 +18,7 @@ import time
 import urllib.parse
 import urllib.request
 
-VERSION = "0.6.50"
+VERSION = "0.6.51"
 MANIFEST_URL = "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/translation/manifest.json"
 CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME") or (pathlib.Path.home() / ".cache")) / "antigravity-zh-assistant"
 

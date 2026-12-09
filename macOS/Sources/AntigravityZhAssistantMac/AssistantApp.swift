@@ -5,7 +5,7 @@ import Darwin
 import CryptoKit
 
 private let appName = "Antigravity 中文助手"
-private let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.6.49"
+private let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.6.50"
 private let manifestURL = URL(string: "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/translation/manifest.json")!
 private let latestAppURL = URL(string: "https://raw.githubusercontent.com/CX-ARTLab/antigravity-zh-assistant/main/updates/latest.json")!
 private let defaultMacZipURL = URL(string: "https://github.com/CX-ARTLab/antigravity-zh-assistant/releases/latest/download/AntigravityZhAssistant-macOS-apple-silicon.zip")!

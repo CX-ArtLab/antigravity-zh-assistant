@@ -26,8 +26,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Google Antigravity 离线界面汉化伴侣")]
 [assembly: AssemblyCompany("Local Companion")]
 [assembly: AssemblyProduct("Antigravity 中文助手")]
-[assembly: AssemblyVersion("0.6.49.0")]
-[assembly: AssemblyFileVersion("0.6.49.0")]
+[assembly: AssemblyVersion("0.6.50.0")]
+[assembly: AssemblyFileVersion("0.6.50.0")]
 
 namespace AntigravityZhAssistant
 {
@@ -176,7 +176,7 @@ namespace AntigravityZhAssistant
             localHttp.Timeout = TimeSpan.FromSeconds(4);
             updateHttp = new HttpClient();
             updateHttp.Timeout = TimeSpan.FromSeconds(8);
-            updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("AntigravityZhAssistant/0.6.49");
+            updateHttp.DefaultRequestHeaders.UserAgent.ParseAdd("AntigravityZhAssistant/0.6.50");
 
             Text = AppName;
             StartPosition = FormStartPosition.CenterScreen;
@@ -389,7 +389,7 @@ namespace AntigravityZhAssistant
             trayIcon = new NotifyIcon();
             trayIcon.Text = AppName;
             trayIcon.Icon = Icon;
-            trayIcon.Visible = true;
+            trayIcon.Visible = !GetSetting("SilentMode", false);
             trayIcon.ContextMenuStrip = trayMenu;
             trayIcon.DoubleClick += delegate { ShowFromTray(); };
 
@@ -559,7 +559,7 @@ namespace AntigravityZhAssistant
             silentCheckBox.Font = new Font("Microsoft YaHei UI", 12F * uiScale, FontStyle.Regular, GraphicsUnit.Pixel);
             silentCheckBox.Checked = GetSetting("SilentMode", false);
             silentCheckBox.SetBounds(U(194), U(144), U(92), U(24));
-            uiToolTip.SetToolTip(silentCheckBox, "开启后隐藏本窗口和下方任务栏图标，安静在后台运行；想改设置时再打开一次本程序即可。");
+            uiToolTip.SetToolTip(silentCheckBox, "开启后隐藏本窗口、任务栏和托盘图标，安静在后台运行；想改设置时再打开一次本程序即可。");
             onboardingCard.Controls.Add(silentCheckBox);
 
             hideButton = new Button();
@@ -2260,7 +2260,7 @@ namespace AntigravityZhAssistant
             if (enabled && Visible)
             {
                 DialogResult confirm = MessageBox.Show(
-                    "开启后将隐藏主窗口，并不再显示在下方任务栏中；平时在后台安静守护，不会打扰您。\n\n如需调整任何参数，只需重新运行本程序（或点击右下角托盘图标），即可随时调出窗口。",
+                    "开启后将隐藏主窗口、任务栏和右下角托盘图标；平时在后台安静守护，不会打扰您。\n\n如需调整任何参数，只需重新运行本程序，即可随时调出窗口。",
                     "已开启静默运行",
                     MessageBoxButtons.OKCancel,
                     MessageBoxIcon.Information);
@@ -2273,6 +2273,7 @@ namespace AntigravityZhAssistant
                 }
             }
             SetSetting("SilentMode", enabled);
+            trayIcon.Visible = !enabled;
             if (traySilentItem != null)
             {
                 traySilentItem.CheckedChanged -= TraySilentChanged;
@@ -2292,6 +2293,7 @@ namespace AntigravityZhAssistant
             silentCheckBox.Checked = traySilentItem.Checked;
             suppressSilentEvent = false;
             SetSetting("SilentMode", traySilentItem.Checked);
+            trayIcon.Visible = !traySilentItem.Checked;
             if (traySilentItem.Checked)
             {
                 HideToTray();
@@ -2525,6 +2527,9 @@ namespace AntigravityZhAssistant
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
+            BringToFront();
+            TopMost = true;
+            TopMost = false;
         }
 
         private void ExitAssistant()

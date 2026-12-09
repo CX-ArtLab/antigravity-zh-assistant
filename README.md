@@ -2,7 +2,7 @@
   <img src="src/Assets/assistant-icon.png" width="128" height="128" alt="Antigravity 中文助手 图标" />
   <h1>Antigravity 中文助手</h1>
   <p>面向 Windows / macOS (Apple Silicon) / Linux (实验性) 的 Google Antigravity 极简外挂式界面汉化伴侣</p>
-  <p><strong>当前已测试适配至官方 Antigravity <code>2.38.0</code></strong>（更高版本启动时界面自动提醒，支持云端词典热更新补齐）</p>
+  <p><strong>当前已测试适配至官方 Antigravity <code>2.39.0</code></strong>（更高版本启动时界面自动提醒，支持云端词典热更新补齐）</p>
 </div>
 
 **Antigravity 中文助手**（`AntigravityZhAssistant`）是一个专为 Google Antigravity 桌面环境打造的非官方外挂式汉化伴侣程序。它通过 Chromium 本地调试接口（CDP）实现运行时界面汉化，**完全不修改 Antigravity 官方安装包、二进制文件与数字签名**，不破坏智能体执行与工作区沙箱功能，支持一键应用全中文界面，并随时可一键无损还原官方原版英文。
@@ -85,9 +85,9 @@
 
 | 平台 | 操作系统支持 | 适用芯片 / 架构 | 已验证 Antigravity 版本 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | Windows 10 / 11（64 位） | x64 / ARM64 (兼容层) | 已测试适配至 **`2.38.0`**（更高版本自动预警，支持词典热更新） |
-| **macOS** | macOS 12 Monterey 及更高 | Apple Silicon (M1/M2/M3/M4) | 已测试适配至 **`2.38.0`**（更高版本自动预警，支持词典热更新） |
-| **Linux（实验性）** | 主流桌面发行版（Ubuntu / Debian / Fedora / Arch 等） | x86_64 / ARM64（Python 3.8+） | 已测试适配至 **`2.38.0`**（更高版本自动预警，支持词典热更新） |
+| **Windows** | Windows 10 / 11（64 位） | x64 / ARM64 (兼容层) | 已测试适配至 **`2.39.0`**（更高版本自动预警，支持词典热更新） |
+| **macOS** | macOS 12 Monterey 及更高 | Apple Silicon (M1/M2/M3/M4) | 已测试适配至 **`2.39.0`**（更高版本自动预警，支持词典热更新） |
+| **Linux（实验性）** | 主流桌面发行版（Ubuntu / Debian / Fedora / Arch 等） | x86_64 / ARM64（Python 3.8+） | 已测试适配至 **`2.39.0`**（更高版本自动预警，支持词典热更新） |
 
 ---
 

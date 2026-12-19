@@ -1,5 +1,5 @@
 (() => {
-  const VERSION = "0.6.51";
+  const VERSION = "0.6.52";
   const DISABLED_KEY = "__antigravityZhAssistantDisabled";
   const AUTO_ADAPT = __AUTO_ADAPT__;
   const extraDictionary = Object.freeze(__EXTRA_TRANSLATIONS__);
@@ -978,6 +978,9 @@
     if (trimmed === "Plan" && baseVal === "计划" && contextEl.closest("[role='dialog']")) {
       return "方案套餐";
     }
+    if (trimmed === "System" && baseVal === "跟随系统" && contextEl.closest("h1, h2, h3, [role='heading']")) {
+      return "系统";
+    }
     if (trimmed === "Default") {
       if (contextEl.closest("[data-testid='permissions-default-tag']")) {
         return "全局默认";
@@ -1165,6 +1168,20 @@
       const sub = usingBrowserMatch[1].trim();
       const subZh = lookupDict(sub) || translateExact(sub, contextEl) || sub;
       return value.replace(trimmed, () => `正在使用浏览器 · ${subZh}`);
+    }
+    let usingCompSecOnly = trimmed.match(/^Using computer\s*\((\d+)s\)$/i);
+    if (usingCompSecOnly) return value.replace(trimmed, () => `正在使用电脑 (${usingCompSecOnly[1]}秒)`);
+    let usingCompMatch = trimmed.match(/^Using computer\s*·\s*(.+)$/i);
+    if (usingCompMatch) {
+      const sub = usingCompMatch[1]
+        .trim()
+        .replace(/^Thinking\s*\((\d+)s\)(?:…|\.\.\.)$/i, "正在思考 ($1秒)…")
+        .replace(/^(.*?\s*·\s*)Thinking\s*\((\d+)s\)(?:…|\.\.\.)$/i, "$1正在思考 ($2秒)…")
+        .replace(/^Thinking(?:…|\.\.\.)$/i, "正在思考…")
+        .replace(/^(.*?\s*·\s*)Thinking(?:…|\.\.\.)$/i, "$1正在思考…")
+        .replace(/\((\d+)s\)$/, "($1秒)");
+      const subZh = lookupDict(sub) || sub;
+      return value.replace(trimmed, () => `正在使用电脑 · ${subZh}`);
     }
     const reEphemeralSummary =
       /^(Explored(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?|Ran\s+(?:\d+\s+)?commands?|Edited(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?)(?:,\s*(explored(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?|ran\s+(?:\d+\s+)?commands?|edited(?:\s+(?:\d+\s+)?(?:files?|artifacts?)(?:\s+and\s+(?:\d+\s+)?(?:files?|artifacts?))?)?))*$/i;
@@ -1562,6 +1579,15 @@
         `请使用 ${modelRecMatch[1]}！作为更新的模型，它的智能程度更高，速度提升 ${modelRecMatch[2]}，且成本比 ${modelRecMatch[4]} 降低 ${modelRecMatch[3]}。`
       );
     }
+    let updSitesMatch = trimmed.match(/^Updated (\d+) sites?(?:\.\s*No cookies found for (.+?) in Chrome)?\.$/i);
+    if (updSitesMatch) {
+      return value.replace(
+        trimmed,
+        () => updSitesMatch[2]
+          ? `已更新 ${updSitesMatch[1]} 个网站。在 Chrome 中未找到 ${updSitesMatch[2]} 的 Cookie。`
+          : `已更新 ${updSitesMatch[1]} 个网站。`
+      );
+    }
     let updatedMatch = trimmed.match(/^Updated\s+(.+)$/i);
     if (updatedMatch) return value.replace(trimmed, `已更新于 ${updatedMatch[1]}`);
     const quotaZh = translateQuotaExhaustedZh(trimmed);
@@ -1668,6 +1694,61 @@
     if (seeMoreMatch) {
       return value.replace(trimmed, () => `${seeMoreMatch[1] ? "+ " : ""}查看其余 ${seeMoreMatch[2]} 项`);
     }
+    let expiresInMatch = trimmed.match(/^Expires in\s+(.+)$/i);
+    if (expiresInMatch) return value.replace(trimmed, () => `将在 ${translateDuration(expiresInMatch[1])}后过期`);
+    let allowDurMatch = trimmed.match(/^Allow for (\d+)\s*(minutes?|hours?)$/i);
+    if (allowDurMatch) {
+      const u = allowDurMatch[2].toLowerCase().startsWith("hour") ? "小时" : "分钟";
+      return value.replace(trimmed, () => `允许 ${allowDurMatch[1]} ${u}`);
+    }
+    let alwaysAllowPat = trimmed.match(/^Always allow ['‘’](.+?)['‘’]$/);
+    if (alwaysAllowPat) return value.replace(trimmed, () => `始终允许“${alwaysAllowPat[1]}”`);
+    let signedByMatch = trimmed.match(/^Signed by\s+(.+)$/);
+    if (signedByMatch) return value.replace(trimmed, () => `由 ${signedByMatch[1]} 签名`);
+    let unpairDevMatch = trimmed.match(/^Unpair\s+(.+?)\s+\(([^)]+)\)$/);
+    if (unpairDevMatch) return value.replace(trimmed, () => `取消配对 ${unpairDevMatch[1]} (${unpairDevMatch[2]})`);
+    let remoteActMatch = trimmed.match(/^Remote active\s*\((\d+)\)$/i);
+    if (remoteActMatch) return value.replace(trimmed, () => `远程活跃 (${remoteActMatch[1]})`);
+    let resumeEnvLoad = trimmed.match(/^(Resuming|Resume) environment to load\s+(.+)$/i);
+    if (resumeEnvLoad) {
+      const pfx = resumeEnvLoad[1].toLowerCase() === "resuming" ? "正在恢复环境以加载" : "恢复环境以加载";
+      return value.replace(trimmed, () => `${pfx} ${resumeEnvLoad[2]}`);
+    }
+    let cookieSiteAct = trimmed.match(/^(Import|Update|Delete) cookies for\s+(.+)$/i);
+    if (cookieSiteAct) {
+      const v = { import: "导入", update: "更新", delete: "删除" }[cookieSiteAct[1].toLowerCase()] || cookieSiteAct[1];
+      return value.replace(trimmed, () => `${v} ${cookieSiteAct[2]} 的 Cookie`);
+    }
+    let noCookieSite = trimmed.match(/^No cookies found for\s+(.+?)\s+in Chrome\.$/i);
+    if (noCookieSite) return value.replace(trimmed, () => `在 Chrome 中未找到 ${noCookieSite[1]} 的 Cookie。`);
+    let errCookieSite = trimmed.match(/^Couldn't import cookies for\s+(.+?)\.\s*Try again\.$/i);
+    if (errCookieSite) return value.replace(trimmed, () => `无法为 ${errCookieSite[1]} 导入 Cookie。请重试。`);
+    let impCookieMatch = trimmed.match(/^Imported (\d+) cookies?(?: for (.+?))?(?: from Chrome(?: (.+?))?)?(?: and reloaded (.+?))?\.$/i);
+    if (impCookieMatch) {
+      const n = impCookieMatch[1];
+      const site = impCookieMatch[2];
+      const prof = impCookieMatch[3];
+      const host = impCookieMatch[4];
+      let msg = "已";
+      if (prof) msg += `从 Chrome（${prof}）`;
+      else if (trimmed.includes("from Chrome")) msg += "从 Chrome ";
+      if (site) msg += `为 ${site} `;
+      msg += `导入 ${n} 个 Cookie`;
+      if (host) msg += `并重新加载 ${host}`;
+      return value.replace(trimmed, () => `${msg}。`);
+    }
+    let impItemsMatch = trimmed.match(/^Imported (\d+) items? into Antigravity\.$/i);
+    if (impItemsMatch) return value.replace(trimmed, () => `已将 ${impItemsMatch[1]} 项内容导入 Antigravity。`);
+    let noSettingsMatch = trimmed.match(/^No settings match\s+[“"]?(.+?)[”"]?$/i);
+    if (noSettingsMatch) return value.replace(trimmed, () => `未找到与“${noSettingsMatch[1]}”匹配的设置`);
+    let noSitesMatch = trimmed.match(/^No sites match\s+[“"](.+?)[”"]\.?$/i);
+    if (noSitesMatch) return value.replace(trimmed, () => `未找到与“${noSitesMatch[1]}”匹配的网站。`);
+    let noMcpMatch = trimmed.match(/^No MCP servers found for\s+[“"](.+?)[”"]$/i);
+    if (noMcpMatch) return value.replace(trimmed, () => `未找到与“${noMcpMatch[1]}”匹配的 MCP 服务器`);
+    let movedQueueMatch = trimmed.match(/^Moved queued message to position (\d+) of (\d+)$/i);
+    if (movedQueueMatch) return value.replace(trimmed, () => `已将排队消息移至第 ${movedQueueMatch[1]} 位（共 ${movedQueueMatch[2]} 条）`);
+    let zoomFitMatch = trimmed.match(/^Zoom (\d+%),\s*reset to fit$/i);
+    if (zoomFitMatch) return value.replace(trimmed, () => `缩放 ${zoomFitMatch[1]}，重置为自适应`);
     if (AUTO_ADAPT) {
       const composed = translateComposed(trimmed);
       if (composed) return value.replace(trimmed, composed);
@@ -1743,6 +1824,7 @@
     if (/^[A-Z][A-Za-z0-9_.-]*\s?\d+(?:\.\d+)+/.test(text)) return false;
     if (/^[\w.+-]+@[\w.-]+$/.test(text)) return false;
     if (/^Send feedback as /i.test(text)) return false;
+    if (/^(?:Gemini|Claude|Orchestrator)\s+(?:Carbon|Neon|Helium|Hydrogen|Argon|Sonnet|Opus|Haiku)\b/i.test(text)) return false;
     const element = node.parentElement;
     if (!element || typeof element.closest !== "function") return false;
     if (element.closest("[data-file-uri],[data-diff-type],[data-line-start],.code-line,.token,[data-conversation-id],[data-cascade-id],[data-project-card],[data-quotable],[data-base-ui-portal],[data-testid*='conversation'],[data-testid*='chat-item'],[data-testid*='breadcrumb'],[data-testid*='context-menu'],[data-testid*='workspace'],[data-testid*='file'],[data-testid*='project'],[data-testid*='history'],[role='article'],.conversation-title,.chat-title,.workspace-title,.project-title,.file-name,.file-tree-item")) return false;
@@ -1854,6 +1936,18 @@
     }
     if (trimmed.startsWith("Configure allowed and denied URLs for the browser subagent (invoked with /browser). Requires")) {
       setTranslatedText(node, "配置浏览器子智能体（通过 /browser 调用）允许和拒绝的 URL。需要 ");
+      let sib = node.nextSibling;
+      while (sib) {
+        if (sib.nodeType === Node.TEXT_NODE && sib.nodeValue.trim() === ".") {
+          setTranslatedText(sib, "。");
+          break;
+        }
+        sib = sib.nextSibling;
+      }
+      return;
+    }
+    if (trimmed.startsWith("Allow, ask, or block websites the agent can visit in the browser or read directly (same list as Permissions). Browser subagent requires")) {
+      setTranslatedText(node, "允许、询问或禁止智能体可在浏览器中访问或直接读取的网站（与“权限”共用同一列表）。浏览器子智能体需要 ");
       let sib = node.nextSibling;
       while (sib) {
         if (sib.nodeType === Node.TEXT_NODE && sib.nodeValue.trim() === ".") {
@@ -2102,6 +2196,9 @@
     if (seekFwdRestore) return value.replace(trimmed, `Forward ${seekFwdRestore[1]}s (→)`);
     if (trimmed.startsWith("配置浏览器子智能体（通过 /browser 调用）允许和拒绝的 URL。需要")) {
       return value.replace(trimmed, "Configure allowed and denied URLs for the browser subagent (invoked with /browser). Requires");
+    }
+    if (trimmed.startsWith("允许、询问或禁止智能体可在浏览器中访问或直接读取的网站")) {
+      return value.replace(trimmed, "Allow, ask, or block websites the agent can visit in the browser or read directly (same list as Permissions). Browser subagent requires");
     }
     return null;
   }
